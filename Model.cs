@@ -124,11 +124,46 @@ public class Model
         foreach (var mesh in Meshes) mesh.Draw(shader);
     }
 
+    public List<(Vector3, Vector3, Vector3)> GetCollisionTriangles()
+    {
+        var triangles = new List<(Vector3, Vector3, Vector3)>();
+        foreach (var mesh in Meshes)
+        {
+            float[] verts = mesh.GetVertices();
+            uint[] idxs = mesh.GetIndices();
+            for (int i = 0; i + 2 < idxs.Length; i += 3)
+            {
+                triangles.Add((
+                    ExtractVertex(verts, idxs[i]),
+                    ExtractVertex(verts, idxs[i + 1]),
+                    ExtractVertex(verts, idxs[i + 2])
+                ));
+            }
+        }
+        return triangles;
+    }
+
+    private Vector3 ExtractVertex(float[] verts, uint index)
+    {
+        int i = (int)index * 8; // stride = 8 floats (pos3 + normal3 + uv2)
+        return new Vector3(verts[i], verts[i + 1], verts[i + 2]);
+    }
+
     public bool IsColliding(Vector3 position, float radius)
     {
         foreach (var mesh in Meshes)
         {
             if (mesh.CheckCollision(position, radius))
+                return true;
+        }
+        return false;
+    }
+
+    public bool IsCapsuleColliding(Capsule capsule)
+    {
+        foreach (var mesh in Meshes)
+        {
+            if (mesh.CheckCapsuleCollision(capsule))
                 return true;
         }
         return false;

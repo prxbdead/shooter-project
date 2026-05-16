@@ -59,6 +59,9 @@ public class Mesh
         GL.BindVertexArray(0);
     }
 
+    public float[] GetVertices() => vertices;
+    public uint[] GetIndices() => indices;
+
     public bool CheckCollision(Vector3 position, float radius)
     {
         for (uint i = 0; i < indices.Length; i += 3)
@@ -134,5 +137,19 @@ public class Mesh
         float v0 = vb * denom;
         float v1 = vc * denom;
         return a + ab * v0 + ac * v1;
+    }
+
+    public bool CheckCapsuleCollision(Capsule capsule)
+    {
+        for (uint i = 0; i < indices.Length; i += 3)
+        {
+            Vector3 v0 = ExtractVertex(indices[i]);
+            Vector3 v1 = ExtractVertex(indices[i + 1]);
+            Vector3 v2 = ExtractVertex(indices[i + 2]);
+
+            if (capsule.CheckCollision(v0, v1, v2))
+                return true;
+        }
+        return false;
     }
 }

@@ -31,6 +31,7 @@ public class Shader : IDisposable
     public void Use() => GL.UseProgram(Handle);
     public void SetInt(string name, int data) => GL.Uniform1(GL.GetUniformLocation(Handle, name), data);
     public void SetMatrix4(string name, Matrix4 data) => GL.UniformMatrix4(GL.GetUniformLocation(Handle, name), false, ref data);
+    public void SetVector4(string name, Vector4 data) => GL.Uniform4(GL.GetUniformLocation(Handle, name), data);
 
     private void CheckShaderCompile(int shader)
     {
