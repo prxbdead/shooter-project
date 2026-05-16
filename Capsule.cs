@@ -24,31 +24,141 @@ public class Capsule
 
     public bool CheckCollision(Vector3 triangleV0, Vector3 triangleV1, Vector3 triangleV2)
     {
-        // Find closest point on capsule to triangle
-        Vector3 closestPointOnCapsule = ClosestPointOnCapsule(
-            ClosestPointOnTriangle(Start, triangleV0, triangleV1, triangleV2)
-        );
-
-        Vector3 closestPointOnTriangle = ClosestPointOnTriangle(closestPointOnCapsule, triangleV0, triangleV1, triangleV2);
-        
-        float distance = Vector3.Distance(closestPointOnCapsule, closestPointOnTriangle);
-        return distance < Radius;
+        float squaredRadius = Radius * Radius;
+        float distanceSquared = DistanceSegmentTriangleSquared(Start, End, triangleV0, triangleV1, triangleV2);
+        return distanceSquared < squaredRadius;
     }
 
-    private Vector3 ClosestPointOnCapsule(Vector3 point)
+    private float DistanceSegmentTriangleSquared(Vector3 p, Vector3 q, Vector3 a, Vector3 b, Vector3 c)
     {
-        Vector3 capsuleAxis = End - Start;
-        float capsuleLength = capsuleAxis.Length;
-        
-        if (capsuleLength < 0.0001f)
-            return Start;
+        ClosestPtSegmentTriangle(p, q, a, b, c, out Vector3 closestOnSegment, out Vector3 closestOnTriangle);
+        return (closestOnSegment - closestOnTriangle).LengthSquared;
+    }
 
-        Vector3 normalizedAxis = capsuleAxis / capsuleLength;
-        Vector3 toPoint = point - Start;
-        float t = Vector3.Dot(toPoint, normalizedAxis);
-        t = Math.Max(0, Math.Min(capsuleLength, t));
+    private void ClosestPtSegmentTriangle(Vector3 p, Vector3 q, Vector3 a, Vector3 b, Vector3 c, out Vector3 closestPointOnSegment, out Vector3 closestPointOnTriangle)
+    {
+        Vector3 ab = b - a;
+        Vector3 ac = c - a;
+        Vector3 normal = Vector3.Cross(ab, ac);
+        float normalLengthSquared = normal.LengthSquared;
 
-        return Start + normalizedAxis * t;
+        if (normalLengthSquared > 1e-8f)
+        {
+            Vector3 n = normal / (float)Math.Sqrt(normalLengthSquared);
+            float dp = Vector3.Dot(p - a, n);
+            float dq = Vector3.Dot(q - a, n);
+
+            if (dp * dq <= 0f)
+            {
+                float t = dp / (dp - dq);
+                Vector3 segmentPoint = p + (q - p) * t;
+                Vector3 trianglePoint = ClosestPointOnTriangle(segmentPoint, a, b, c);
+
+                if ((trianglePoint - segmentPoint).LengthSquared <= 1e-6f)
+                {
+                    closestPointOnSegment = segmentPoint;
+                    closestPointOnTriangle = trianglePoint;
+                    return;
+                }
+            }
+        }
+
+        closestPointOnTriangle = ClosestPointOnTriangle(p, a, b, c);
+        closestPointOnSegment = p;
+        float bestDistanceSquared = (p - closestPointOnTriangle).LengthSquared;
+
+        Vector3 trianglePointQ = ClosestPointOnTriangle(q, a, b, c);
+        float distanceSquaredQ = (q - trianglePointQ).LengthSquared;
+        if (distanceSquaredQ < bestDistanceSquared)
+        {
+            bestDistanceSquared = distanceSquaredQ;
+            closestPointOnSegment = q;
+            closestPointOnTriangle = trianglePointQ;
+        }
+
+        Vector3 edgeSeg, edgeTri;
+        float dist2 = ClosestPtSegmentSegment(p, q, a, b, out edgeSeg, out edgeTri);
+        if (dist2 < bestDistanceSquared)
+        {
+            bestDistanceSquared = dist2;
+            closestPointOnSegment = edgeSeg;
+            closestPointOnTriangle = edgeTri;
+        }
+
+        dist2 = ClosestPtSegmentSegment(p, q, b, c, out edgeSeg, out edgeTri);
+        if (dist2 < bestDistanceSquared)
+        {
+            bestDistanceSquared = dist2;
+            closestPointOnSegment = edgeSeg;
+            closestPointOnTriangle = edgeTri;
+        }
+
+        dist2 = ClosestPtSegmentSegment(p, q, c, a, out edgeSeg, out edgeTri);
+        if (dist2 < bestDistanceSquared)
+        {
+            bestDistanceSquared = dist2;
+            closestPointOnSegment = edgeSeg;
+            closestPointOnTriangle = edgeTri;
+        }
+    }
+
+    private float ClosestPtSegmentSegment(Vector3 p1, Vector3 q1, Vector3 p2, Vector3 q2, out Vector3 c1, out Vector3 c2)
+    {
+        Vector3 d1 = q1 - p1;
+        Vector3 d2 = q2 - p2;
+        Vector3 r = p1 - p2;
+        float a = Vector3.Dot(d1, d1);
+        float e = Vector3.Dot(d2, d2);
+        float f = Vector3.Dot(d2, r);
+        float s, t;
+
+        if (a <= 1e-8f && e <= 1e-8f)
+        {
+            c1 = p1;
+            c2 = p2;
+            return (c1 - c2).LengthSquared;
+        }
+
+        if (a <= 1e-8f)
+        {
+            s = 0f;
+            t = Math.Clamp(f / e, 0f, 1f);
+        }
+        else
+        {
+            float c = Vector3.Dot(d1, r);
+            if (e <= 1e-8f)
+            {
+                t = 0f;
+                s = Math.Clamp(-c / a, 0f, 1f);
+            }
+            else
+            {
+                float b = Vector3.Dot(d1, d2);
+                float denom = a * e - b * b;
+                if (denom != 0f)
+                    s = Math.Clamp((b * f - c * e) / denom, 0f, 1f);
+                else
+                    s = 0f;
+
+                t = (b * s + f) / e;
+
+                if (t < 0f)
+                {
+                    t = 0f;
+                    s = Math.Clamp(-c / a, 0f, 1f);
+                }
+                else if (t > 1f)
+                {
+                    t = 1f;
+                    s = Math.Clamp((b - c) / a, 0f, 1f);
+                }
+            }
+        }
+
+        c1 = p1 + d1 * s;
+        c2 = p2 + d2 * t;
+        return (c1 - c2).LengthSquared;
     }
 
     private Vector3 ClosestPointOnTriangle(Vector3 p, Vector3 a, Vector3 b, Vector3 c)

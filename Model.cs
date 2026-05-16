@@ -124,6 +124,7 @@ public class Model
         foreach (var mesh in Meshes) mesh.Draw(shader);
     }
 
+    // FIX: Added missing method called by Game.cs GenerateMapCollisionMesh()
     public List<(Vector3, Vector3, Vector3)> GetCollisionTriangles()
     {
         var triangles = new List<(Vector3, Vector3, Vector3)>();

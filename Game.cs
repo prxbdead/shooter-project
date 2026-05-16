@@ -18,6 +18,9 @@ public class Game : GameWindow
     private int debugMapVAO, debugMapVBO;
     private int debugMapVertexCount;
 
+    private bool showDebugHitboxes = false;
+    private bool f1WasDown = false;
+
     private readonly string vertexShaderSource = @"
         #version 330 core
         layout (location = 0) in vec3 aPos;
@@ -76,8 +79,7 @@ public class Game : GameWindow
 
         camera = new Camera();
         shader = new Shader(vertexShaderSource, fragmentShaderSource);
-        
-        // Create debug shader for hitbox visualization
+
         string debugVertexShader = @"
             #version 330 core
             layout (location = 0) in vec3 aPos;
@@ -89,7 +91,7 @@ public class Game : GameWindow
             void main() {
                 gl_Position = projection * view * model * vec4(aPos, 1.0);
             }";
-        
+
         string debugFragmentShader = @"
             #version 330 core
             out vec4 FragColor;
@@ -98,61 +100,109 @@ public class Game : GameWindow
             void main() {
                 FragColor = debugColor;
             }";
-        
+
         debugShader = new Shader(debugVertexShader, debugFragmentShader);
-        
-        // Generate capsule debug mesh
+
         GenerateCapsuleMesh();
 
         mapModel = new Model("assets/de_dust_2/de_dust_2.obj");
-        
-        // Generate map collision debug mesh
         GenerateMapCollisionMesh();
 
         player = new Player(new Vector3(4f, 2f, 0f), "assets/t/t.obj", mapModel);
 
         camera.Distance = 8.0f;
-
         CursorState = CursorState.Grabbed;
     }
 
     private void GenerateCapsuleMesh()
     {
-        // Create a simple capsule as a cylinder with radius 0.4 and height 1.8
-        List<float> vertices = new List<float>();
-        int segments = 16;
-        float radius = 0.4f;
-        float height = 1.8f;
+        // FIX: rewritten as a proper capsule wireframe using GL_LINES.
+        // The old mesh was two LineLoop circles with no hemisphere arcs, making it
+        // look like a flat-topped cylinder. This version adds:
+        //   • a horizontal ring at the base and top of the cylinder section
+        //   • 4 vertical struts connecting them
+        //   • 4 quarter-circle arcs for the top hemisphere (in XY and ZY planes)
+        //   • 4 quarter-circle arcs for the bottom hemisphere
 
-        // Top circle
-        for (int i = 0; i < segments; i++)
+        var verts = new List<float>();
+
+        const int hSegs  = 16; // segments per horizontal ring
+        const int vSegs  = 8;  // segments per hemisphere arc
+        const float R    = 0.4f;
+        float capBot     = R;          // y-centre of bottom hemisphere
+        float capTop     = 1.8f - R;  // y-centre of top hemisphere
+
+        // Emit one GL_LINES segment (two vertices)
+        void Line(float x1, float y1, float z1, float x2, float y2, float z2)
         {
-            float angle = (float)(2 * Math.PI * i / segments);
-            vertices.Add((float)Math.Cos(angle) * radius);
-            vertices.Add(height);
-            vertices.Add((float)Math.Sin(angle) * radius);
+            verts.Add(x1); verts.Add(y1); verts.Add(z1);
+            verts.Add(x2); verts.Add(y2); verts.Add(z2);
         }
 
-        // Bottom circle
-        for (int i = 0; i < segments; i++)
+        // Horizontal ring at capBot (bottom of cylinder)
+        for (int i = 0; i < hSegs; i++)
         {
-            float angle = (float)(2 * Math.PI * i / segments);
-            vertices.Add((float)Math.Cos(angle) * radius);
-            vertices.Add(0);
-            vertices.Add((float)Math.Sin(angle) * radius);
+            float a1 = MathF.PI * 2 * i       / hSegs;
+            float a2 = MathF.PI * 2 * (i + 1) / hSegs;
+            Line(MathF.Cos(a1)*R, capBot, MathF.Sin(a1)*R,
+                 MathF.Cos(a2)*R, capBot, MathF.Sin(a2)*R);
         }
 
-        // Center top and bottom for caps
-        vertices.Add(0);
-        vertices.Add(height);
-        vertices.Add(0);
-        
-        vertices.Add(0);
-        vertices.Add(0);
-        vertices.Add(0);
+        // Horizontal ring at capTop (top of cylinder)
+        for (int i = 0; i < hSegs; i++)
+        {
+            float a1 = MathF.PI * 2 * i       / hSegs;
+            float a2 = MathF.PI * 2 * (i + 1) / hSegs;
+            Line(MathF.Cos(a1)*R, capTop, MathF.Sin(a1)*R,
+                 MathF.Cos(a2)*R, capTop, MathF.Sin(a2)*R);
+        }
 
-        debugCapsuleVertexCount = vertices.Count / 3;
-        float[] vertexArray = vertices.ToArray();
+        // 4 vertical struts at cardinal positions
+        for (int i = 0; i < 4; i++)
+        {
+            float a = MathF.PI / 2 * i;
+            Line(MathF.Cos(a)*R, capBot, MathF.Sin(a)*R,
+                 MathF.Cos(a)*R, capTop, MathF.Sin(a)*R);
+        }
+
+        // Top hemisphere — 4 quarter-circle arcs (2 planes × 2 sides each)
+        for (int i = 0; i < vSegs; i++)
+        {
+            float t1 = MathF.PI / 2 * i       / vSegs; // 0 → π/2
+            float t2 = MathF.PI / 2 * (i + 1) / vSegs;
+
+            // XY plane (z = 0), +X side
+            Line( MathF.Cos(t1)*R, capTop + MathF.Sin(t1)*R, 0,
+                  MathF.Cos(t2)*R, capTop + MathF.Sin(t2)*R, 0);
+            // XY plane, −X side
+            Line(-MathF.Cos(t1)*R, capTop + MathF.Sin(t1)*R, 0,
+                 -MathF.Cos(t2)*R, capTop + MathF.Sin(t2)*R, 0);
+            // ZY plane (x = 0), +Z side
+            Line(0, capTop + MathF.Sin(t1)*R,  MathF.Cos(t1)*R,
+                 0, capTop + MathF.Sin(t2)*R,  MathF.Cos(t2)*R);
+            // ZY plane, −Z side
+            Line(0, capTop + MathF.Sin(t1)*R, -MathF.Cos(t1)*R,
+                 0, capTop + MathF.Sin(t2)*R, -MathF.Cos(t2)*R);
+        }
+
+        // Bottom hemisphere — same but arcs curve downward
+        for (int i = 0; i < vSegs; i++)
+        {
+            float t1 = MathF.PI / 2 * i       / vSegs;
+            float t2 = MathF.PI / 2 * (i + 1) / vSegs;
+
+            Line( MathF.Cos(t1)*R, capBot - MathF.Sin(t1)*R, 0,
+                  MathF.Cos(t2)*R, capBot - MathF.Sin(t2)*R, 0);
+            Line(-MathF.Cos(t1)*R, capBot - MathF.Sin(t1)*R, 0,
+                 -MathF.Cos(t2)*R, capBot - MathF.Sin(t2)*R, 0);
+            Line(0, capBot - MathF.Sin(t1)*R,  MathF.Cos(t1)*R,
+                 0, capBot - MathF.Sin(t2)*R,  MathF.Cos(t2)*R);
+            Line(0, capBot - MathF.Sin(t1)*R, -MathF.Cos(t1)*R,
+                 0, capBot - MathF.Sin(t2)*R, -MathF.Cos(t2)*R);
+        }
+
+        debugCapsuleVertexCount = verts.Count / 3;
+        float[] vertexArray = verts.ToArray();
 
         debugCapsuleVAO = GL.GenVertexArray();
         debugCapsuleVBO = GL.GenBuffer();
@@ -160,31 +210,21 @@ public class Game : GameWindow
         GL.BindVertexArray(debugCapsuleVAO);
         GL.BindBuffer(BufferTarget.ArrayBuffer, debugCapsuleVBO);
         GL.BufferData(BufferTarget.ArrayBuffer, vertexArray.Length * sizeof(float), vertexArray, BufferUsageHint.StaticDraw);
-
         GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, 3 * sizeof(float), 0);
         GL.EnableVertexAttribArray(0);
-
         GL.BindVertexArray(0);
     }
 
     private void GenerateMapCollisionMesh()
     {
         var triangles = mapModel.GetCollisionTriangles();
-        List<float> vertices = new List<float>();
+        var vertices  = new List<float>();
 
         foreach (var (v0, v1, v2) in triangles)
         {
-            vertices.Add(v0.X);
-            vertices.Add(v0.Y);
-            vertices.Add(v0.Z);
-            
-            vertices.Add(v1.X);
-            vertices.Add(v1.Y);
-            vertices.Add(v1.Z);
-            
-            vertices.Add(v2.X);
-            vertices.Add(v2.Y);
-            vertices.Add(v2.Z);
+            vertices.Add(v0.X); vertices.Add(v0.Y); vertices.Add(v0.Z);
+            vertices.Add(v1.X); vertices.Add(v1.Y); vertices.Add(v1.Z);
+            vertices.Add(v2.X); vertices.Add(v2.Y); vertices.Add(v2.Z);
         }
 
         debugMapVertexCount = vertices.Count / 3;
@@ -196,10 +236,8 @@ public class Game : GameWindow
         GL.BindVertexArray(debugMapVAO);
         GL.BindBuffer(BufferTarget.ArrayBuffer, debugMapVBO);
         GL.BufferData(BufferTarget.ArrayBuffer, vertexArray.Length * sizeof(float), vertexArray, BufferUsageHint.StaticDraw);
-
         GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, 3 * sizeof(float), 0);
         GL.EnableVertexAttribArray(0);
-
         GL.BindVertexArray(0);
     }
 
@@ -207,42 +245,35 @@ public class Game : GameWindow
     {
         debugShader.Use();
         debugShader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
-        debugShader.SetMatrix4("view", camera.GetViewMatrix(player.Position));
-        
-        Matrix4 capsuleModel = Matrix4.CreateTranslation(player.Position);
-        debugShader.SetMatrix4("model", capsuleModel);
-        // FIX: Set debugColor uniform (was never assigned — rendered as invisible black)
-        debugShader.SetVector4("debugColor", new Vector4(0.0f, 1.0f, 0.0f, 0.6f)); // green wireframe
+        debugShader.SetMatrix4("view",       camera.GetViewMatrix(player.Position));
+        debugShader.SetMatrix4("model",      Matrix4.CreateTranslation(player.Position));
+        debugShader.SetVector4("debugColor", new Vector4(0.0f, 1.0f, 0.0f, 1.0f)); // green
 
-        GL.Enable(EnableCap.Blend);
-        GL.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
-        GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Line);
-        
+        GL.Disable(EnableCap.CullFace);
         GL.BindVertexArray(debugCapsuleVAO);
-        GL.DrawArrays(PrimitiveType.LineLoop, 0, debugCapsuleVertexCount);
-        
-        GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Fill);
-        GL.Disable(EnableCap.Blend);
+        // FIX: use GL_LINES — each pair of vertices is one segment, which works
+        // correctly with the hemisphere arcs. LineLoop was closing each arc into
+        // a polygon instead of drawing open curves.
+        GL.DrawArrays(PrimitiveType.Lines, 0, debugCapsuleVertexCount);
+        GL.BindVertexArray(0);
+        GL.Enable(EnableCap.CullFace);
     }
 
     private void DrawMapCollision()
     {
         debugShader.Use();
         debugShader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
-        debugShader.SetMatrix4("view", camera.GetViewMatrix(player.Position));
-        debugShader.SetMatrix4("model", Matrix4.Identity);
-        // FIX: Set debugColor uniform (was never assigned — rendered as invisible black)
-        debugShader.SetVector4("debugColor", new Vector4(1.0f, 0.0f, 0.0f, 0.25f)); // semi-transparent red
+        debugShader.SetMatrix4("view",       camera.GetViewMatrix(player.Position));
+        debugShader.SetMatrix4("model",      Matrix4.Identity);
+        debugShader.SetVector4("debugColor", new Vector4(1.0f, 0.4f, 0.0f, 1.0f)); // orange
 
-        GL.Enable(EnableCap.Blend);
-        GL.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
-        GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Fill);
-        
+        GL.Disable(EnableCap.CullFace);
+        GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Line);
         GL.BindVertexArray(debugMapVAO);
         GL.DrawArrays(PrimitiveType.Triangles, 0, debugMapVertexCount);
-        
+        GL.BindVertexArray(0);
         GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Fill);
-        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.CullFace);
     }
 
     protected override void OnUpdateFrame(FrameEventArgs e)
@@ -252,6 +283,10 @@ public class Game : GameWindow
 
         var input = KeyboardState;
         if (input.IsKeyDown(Keys.Escape)) Close();
+
+        bool f1IsDown = input.IsKeyDown(Keys.F1);
+        if (f1IsDown && !f1WasDown) showDebugHitboxes = !showDebugHitboxes;
+        f1WasDown = f1IsDown;
 
         var mouse = MouseState;
         camera.ProcessMouseMovement(mouse.Delta.X, mouse.Delta.Y);
@@ -267,17 +302,18 @@ public class Game : GameWindow
         GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
         shader.Use();
-        shader.SetMatrix4("view", camera.GetViewMatrix(player.Position));
+        shader.SetMatrix4("view",       camera.GetViewMatrix(player.Position));
         shader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
-
-        shader.SetMatrix4("model", Matrix4.Identity);
+        shader.SetMatrix4("model",      Matrix4.Identity);
         mapModel.Draw(shader);
 
         player.Draw(shader);
-        
-        // Draw hitbox and collision geometry for testing
-        DrawMapCollision();
-        DrawCapsuleHitbox();
+
+        if (showDebugHitboxes)
+        {
+            DrawMapCollision();
+            DrawCapsuleHitbox();
+        }
 
         SwapBuffers();
     }
