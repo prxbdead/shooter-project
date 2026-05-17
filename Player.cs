@@ -12,12 +12,13 @@ public class Player
 
     public Capsule Hitbox { get; private set; }
 
+    // Skeleton uses "mixamorig:BoneName" (colon). These must match exactly.
+    // Pelvis/Hips drives hip bob so it must be in this set too.
     private static readonly HashSet<string> BothLegBones = new()
     {
-        "leg_upper_l_74", "leg_lower_l_71", "ankle_l_70", "ball_l_69",
-        "leg_upper_l_twist_72", "leg_upper_l_twist1_73",
-        "leg_upper_r_81", "leg_lower_r_77", "ankle_r_76", "ball_r_75",
-        "leg_upper_r_twist_78", "leg_upper_r_twist1_79"
+        "mixamorig:Hips",
+        "mixamorig:LeftUpLeg",  "mixamorig:LeftLeg",  "mixamorig:LeftFoot",  "mixamorig:LeftToeBase",
+        "mixamorig:RightUpLeg", "mixamorig:RightLeg", "mixamorig:RightFoot", "mixamorig:RightToeBase"
     };
 
     private Vector3 velocity = Vector3.Zero;
@@ -61,11 +62,9 @@ public class Player
 
             LoadLegAnimations();
 
-            // Explicitly set initial idle state
-            currentAnimationState = "ext_idle";
-            animator.PlayAnimation("ext_idle", "base");
+            currentAnimationState = "idle";
+            animator.PlayAnimation("idle", "base");
         }
-
 
         if (playerModel.Height > 0)
         {
@@ -77,21 +76,17 @@ public class Player
     {
         if (animator == null) return;
 
-        Console.WriteLine("[Player] Attempting to load leg animations from FBX files...\n");
+        // Using the debug print to ensure you can see exactly what the fbx contains
+        AnimationLoader.DebugPrintAnimationBones("assets/animations/idle.fbx");
 
-        var characterBones = new Dictionary<string, string>();
-        foreach (var boneName in playerModel.BoneBindings.Keys)
-        {
-            characterBones[boneName] = boneName;
-        }
+        Console.WriteLine("[Player] Attempting to load leg animations from FBX files...\n");
 
         var animationSet = AnimationLoader.LoadAnimationSet(
             "assets/animations/run_f.fbx",
             "assets/animations/run_l.fbx",
             "assets/animations/run_r.fbx",
             "assets/animations/idle.fbx",
-            "assets/animations/run_b.fbx",
-            characterBones
+            "assets/animations/run_b.fbx"
         );
 
         foreach (var kvp in animationSet)
@@ -107,13 +102,11 @@ public class Player
     {
         if (animator == null) return null;
 
-        // Direct match first
         if (animator.HasAnimation(requestedName)) return requestedName;
 
-        // Force idle mapping
         if (requestedName.Equals("idle", StringComparison.OrdinalIgnoreCase))
         {
-            return animator.HasAnimation("ext_idle") ? "ext_idle" : null;
+            return animator.HasAnimation("idle") ? "idle" : null;
         }
 
         string capitalized = char.ToUpper(requestedName[0]) + requestedName.Substring(1);
@@ -129,7 +122,6 @@ public class Player
 
         return null;
     }
-
 
     private MovementDirection GetMovementDirection(Vector3 moveDirection, Vector3 cameraForward)
     {
@@ -179,16 +171,16 @@ public class Player
 
         string? animationName = direction switch
         {
-            MovementDirection.Forward => "run_fwd",
-            MovementDirection.Left => "run_left",
-            MovementDirection.Right => "run_right",
-            MovementDirection.Backward => "run_back",
+            MovementDirection.Forward => "run_f",
+            MovementDirection.Left => "run_l",
+            MovementDirection.Right => "run_r",
+            MovementDirection.Backward => "run_b",
             _ => null
         };
 
-        if (animationName == "run_back" && !animator.HasAnimation("run_back"))
+        if (animationName == "run_b" && !animator.HasAnimation("run_b"))
         {
-            animationName = "run_fwd";
+            animationName = "run_f";
         }
 
         if (animationName != null && currentLegAnimation != animationName)

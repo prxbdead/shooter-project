@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using OpenTK.Mathematics;
 using Assimp;
 using QuatKey = Assimp.QuaternionKey;
@@ -36,6 +35,45 @@ public class Animator
     private readonly Matrix4 globalInverseTransform;
 
     public List<Matrix4> BoneTransforms { get; private set; } = new List<Matrix4>();
+
+    // World-space transform for every node in the hierarchy, keyed by node name.
+    // Use this to attach props (weapons, hats, etc.) to any bone.
+    // Unlike BoneTransforms, these do NOT include the inverse bind-pose offset,
+    // so they represent the actual position/orientation of the bone in model space.
+    public Dictionary<string, Matrix4> BoneWorldTransforms { get; private set; } = new Dictionary<string, Matrix4>();
+
+    // Fallback map for custom-named skeletons. For standard Mixamo skeletons
+    // (bones named mixamorig_*) the colon→underscore auto-mapping handles everything
+    // and this table is never consulted.
+    private static readonly Dictionary<string, string> MixamoToTargetMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        { "mixamorig:Hips", "pelvis_69" },
+        { "mixamorig:Spine", "spine_0_60" },
+        { "mixamorig:Spine1", "spine_1_59" },
+        { "mixamorig:Spine2", "spine_2_58" },
+        { "mixamorig:Neck", "neck_0_2" },
+        { "mixamorig:Head", "head_0_0" },
+
+        { "mixamorig:LeftShoulder", "clavicle_l_29" },
+        { "mixamorig:LeftArm", "arm_upper_l_28" },
+        { "mixamorig:LeftForeArm", "arm_lower_l_25" },
+        { "mixamorig:LeftHand", "hand_l_22" },
+
+        { "mixamorig:RightShoulder", "clavicle_r_56" },
+        { "mixamorig:RightArm", "arm_upper_r_55" },
+        { "mixamorig:RightForeArm", "arm_lower_r_52" },
+        { "mixamorig:RightHand", "hand_r_49" },
+
+        { "mixamorig:LeftUpLeg", "leg_upper_l_64" },
+        { "mixamorig:LeftLeg", "leg_lower_l_63" },
+        { "mixamorig:LeftFoot", "ankle_l_62" },
+        { "mixamorig:LeftToeBase", "ball_l_61" },
+
+        { "mixamorig:RightUpLeg", "leg_upper_r_68" },
+        { "mixamorig:RightLeg", "leg_lower_r_67" },
+        { "mixamorig:RightFoot", "ankle_r_66" },
+        { "mixamorig:RightToeBase", "ball_r_65" }
+    };
 
     public Animator(Node rootNode, Matrix4x4 globalInverseTransform, Dictionary<string, BoneBinding> boneBindings)
     {
@@ -136,20 +174,35 @@ public class Animator
         var channelMap = new Dictionary<string, BoneChannels>();
         foreach (var channel in animation.NodeAnimationChannels)
         {
-            string? targetBone = null;
-            if (skeletonBoneNames.Contains(channel.NodeName))
+            string cleanName = channel.NodeName;
+            int fbxMarker = cleanName.IndexOf("_$AssimpFbx$", StringComparison.OrdinalIgnoreCase);
+            if (fbxMarker >= 0)
             {
-                targetBone = channel.NodeName;
+                cleanName = cleanName.Substring(0, fbxMarker);
+            }
+
+            string? targetBone = null;
+
+            if (skeletonBoneNames.Contains(cleanName))
+            {
+                // Channel name matches a skeleton bone directly.
+                targetBone = cleanName;
             }
             else
             {
-                targetBone = BoneMapper.GetTargetBone(channel.NodeName);
-                if (string.IsNullOrEmpty(targetBone) || !skeletonBoneNames.Contains(targetBone))
+                // Mixamo animation FBX uses "mixamorig:BoneName" (colon).
+                // Mixamo model FBX uses "mixamorig_BoneName" (underscore).
+                // Auto-convert so no per-bone entry is needed in the table.
+                string underscoreName = cleanName.Replace(':', '_');
+                if (skeletonBoneNames.Contains(underscoreName))
                 {
-                    if (BoneMapper.TryFuzzyMapBone(channel.NodeName, skeletonBoneNames, out string fuzzyBone))
-                    {
-                        targetBone = fuzzyBone;
-                    }
+                    targetBone = underscoreName;
+                }
+                else if (MixamoToTargetMap.TryGetValue(cleanName, out string? mappedName)
+                         && skeletonBoneNames.Contains(mappedName))
+                {
+                    // Legacy fallback for custom-named skeletons.
+                    targetBone = mappedName;
                 }
             }
 
@@ -161,19 +214,17 @@ public class Animator
                     channelMap[targetBone] = bc;
                 }
 
-                if (channel.NodeName.Contains("_Translation") || (channel.PositionKeys.Count > 0 && channel.RotationKeys.Count == 0))
-                {
+                if (channel.NodeName.EndsWith("_$AssimpFbx$_Translation", StringComparison.OrdinalIgnoreCase))
                     bc.PositionChannel = channel;
-                }
-                else if (channel.NodeName.Contains("_Rotation") || (channel.RotationKeys.Count > 0 && channel.PositionKeys.Count == 0))
-                {
+                else if (channel.NodeName.EndsWith("_$AssimpFbx$_Rotation", StringComparison.OrdinalIgnoreCase))
                     bc.RotationChannel = channel;
-                }
+                else if (channel.NodeName.EndsWith("_$AssimpFbx$_Scaling", StringComparison.OrdinalIgnoreCase))
+                    bc.ScalingChannel = channel;
                 else
                 {
-                    if (channel.PositionKeys.Count > 0 && bc.PositionChannel == null) bc.PositionChannel = channel;
-                    if (channel.RotationKeys.Count > 0 && bc.RotationChannel == null) bc.RotationChannel = channel;
-                    if (channel.ScalingKeys.Count > 0 && bc.ScalingChannel == null) bc.ScalingChannel = channel;
+                    if (channel.PositionKeys.Count > 0) bc.PositionChannel = channel;
+                    if (channel.RotationKeys.Count > 0) bc.RotationChannel = channel;
+                    if (channel.ScalingKeys.Count > 0) bc.ScalingChannel = channel;
                 }
             }
         }
@@ -216,11 +267,14 @@ public class Animator
                 targetBoneChannels,
                 targetLayer.CurrentTime,
                 (float)ticksPerSecond,
-                useRotationDelta: true);
+                useRotationDelta: false);
         }
-        // If no animation channel found, localTransform stays as bind pose (correct for idle/static bones)
 
         Matrix4 globalTransform = localTransform * parentTransform;
+
+        // Store the raw world transform for every node so anything can be
+        // attached to any bone by name (weapons, accessories, IK targets, etc.).
+        BoneWorldTransforms[node.Name] = globalTransform;
 
         if (boneBindings.TryGetValue(node.Name, out BoneBinding? binding))
         {
@@ -237,7 +291,6 @@ public class Animator
             TraverseHierarchy(child, globalTransform, layers, layerChannelMaps);
         }
     }
-
 
     private Matrix4 ComposeNodeTransform(
         Node node,

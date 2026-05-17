@@ -193,7 +193,7 @@ public class Game : GameWindow
         mapModel = new Model("assets/de_dust_2/de_dust_2.obj");
         GenerateMapCollisionMesh();
 
-        player = new Player(new Vector3(20f, 2f, -43f), "assets/ct/ct.glb", mapModel);
+        player = new Player(new Vector3(20f, 2f, -43f), "assets/characters/t/model.fbx", mapModel);
 
         camera.Distance = 8.0f;
         CursorState = CursorState.Grabbed;

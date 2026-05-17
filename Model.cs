@@ -243,7 +243,16 @@ public class Model
 
     private int LoadFirstAvailableTexture(Scene scene, string directory, Material material)
     {
-        TextureType[] preferredTypes = new[] { TextureType.Diffuse, TextureType.Unknown };
+        // BaseColor covers PBR/FBX exports (Blender, Mixamo, Substance, etc.).
+        // Diffuse covers legacy pipelines. Unknown catches untagged slots.
+        TextureType[] preferredTypes = new[]
+        {
+            TextureType.BaseColor,
+            TextureType.Diffuse,
+            TextureType.Unknown,
+            TextureType.Emissive,
+            TextureType.Shininess,
+        };
 
         foreach (var textureType in preferredTypes)
         {
@@ -253,6 +262,22 @@ public class Model
             int textureHandle = LoadTextureFromSlot(scene, directory, slot);
             if (textureHandle != 0)
                 return textureHandle;
+        }
+
+        // Last resort: pick the first image file sitting next to the model.
+        if (!string.IsNullOrEmpty(directory))
+        {
+            foreach (string pattern in new[] { "*.png", "*.jpg", "*.jpeg", "*.tga", "*.bmp" })
+            {
+                var found = Directory.GetFiles(directory, pattern, SearchOption.TopDirectoryOnly);
+                if (found.Length > 0)
+                {
+                    if (!texturesLoaded.ContainsKey(found[0]))
+                        texturesLoaded[found[0]] = LoadTexture(found[0]);
+                    if (texturesLoaded[found[0]] != 0)
+                        return texturesLoaded[found[0]];
+                }
+            }
         }
 
         return 0;
@@ -274,6 +299,15 @@ public class Model
         }
 
         string fullPath = Path.IsPathRooted(texturePath) ? texturePath : Path.Combine(directory, texturePath);
+
+        // FBX files often bake the original artist's absolute path.
+        // If that path doesn't exist, try the filename alone inside the model's directory.
+        if (!File.Exists(fullPath) && !string.IsNullOrEmpty(directory))
+        {
+            string localPath = Path.Combine(directory, Path.GetFileName(texturePath));
+            if (File.Exists(localPath))
+                fullPath = localPath;
+        }
 
         if (!texturesLoaded.ContainsKey(fullPath))
         {

@@ -4,7 +4,35 @@ using Assimp;
 
 public static class AnimationLoader
 {
-    public static List<Animation> LoadAnimationsFromFile(string filePath, Dictionary<string, string>? characterBones = null)
+    public static void DebugPrintAnimationBones(string filePath)
+    {
+        try
+        {
+            using var context = new AssimpContext();
+            var scene = context.ImportFile(filePath, PostProcessSteps.None);
+
+            if (scene == null || scene.AnimationCount == 0)
+            {
+                Console.WriteLine($"[Debug] No animations found in {filePath}");
+                return;
+            }
+
+            var anim = scene.Animations[0];
+            Console.WriteLine($"\n[Debug] === BONES IN ANIMATION: {System.IO.Path.GetFileName(filePath)} ===");
+            
+            foreach (var channel in anim.NodeAnimationChannels)
+            {
+                Console.WriteLine($"  - {channel.NodeName}");
+            }
+            Console.WriteLine("========================================================\n");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[Debug] Error reading {filePath}: {ex.Message}");
+        }
+    }
+
+    public static List<Animation> LoadAnimationsFromFile(string filePath)
     {
         var animations = new List<Animation>();
 
@@ -33,12 +61,6 @@ public static class AnimationLoader
                 Console.WriteLine($"  ✓ Loaded: {anim.Name}");
                 Console.WriteLine($"    Duration: {anim.DurationInTicks} ticks @ {anim.TicksPerSecond} tps");
                 Console.WriteLine($"    Channels: {anim.NodeAnimationChannels.Count}");
-                
-                if (characterBones != null)
-                {
-                    Console.WriteLine($"    Analyzing bone mapping:");
-                    AnalyzeBoneMapping(anim, characterBones);
-                }
             }
         }
         catch (Exception ex)
@@ -49,91 +71,54 @@ public static class AnimationLoader
         return animations;
     }
 
-    private static void AnalyzeBoneMapping(Animation animation, Dictionary<string, string> characterBones)
-    {
-        var characterBoneSet = new HashSet<string>(characterBones.Keys);
-        int mappedCount = 0;
-        int partialCount = 0;
-        
-        Console.WriteLine($"      Animation bones → Character bones:");
-        
-        for (int i = 0; i < Math.Min(animation.NodeAnimationChannels.Count, 10); i++)
-        {
-            string animBoneName = animation.NodeAnimationChannels[i].NodeName;
-            
-            if (characterBoneSet.Contains(animBoneName))
-            {
-                Console.WriteLine($"        ✓ {animBoneName}");
-                mappedCount++;
-            }
-            else if (BoneMapper.TryFuzzyMapBone(animBoneName, characterBoneSet, out string targetBone))
-            {
-                Console.WriteLine($"        ~ {animBoneName} → {targetBone}");
-                partialCount++;
-            }
-            else
-            {
-                Console.WriteLine($"        ✗ {animBoneName} (NO MATCH)");
-            }
-        }
-        
-        if (animation.NodeAnimationChannels.Count > 10)
-        {
-            Console.WriteLine($"      ... and {animation.NodeAnimationChannels.Count - 10} more bones");
-        }
-        
-        Console.WriteLine($"      Summary: {mappedCount} direct + {partialCount} fuzzy = {mappedCount + partialCount}/{animation.NodeAnimationChannels.Count}");
-    }
-
     public static Dictionary<string, Animation> LoadAnimationSet(
         string forwardPath,
         string leftPath,
         string rightPath,
         string? idlePath = null,
-        string? backwardPath = null,
-        Dictionary<string, string>? characterBones = null)
+        string? backwardPath = null)
     {
         var result = new Dictionary<string, Animation>();
 
         Console.WriteLine("\n[AnimationLoader] === Starting Animation Load Sequence ===\n");
 
-        var fwdAnims = LoadAnimationsFromFile(forwardPath, characterBones);
+        var fwdAnims = LoadAnimationsFromFile(forwardPath);
         if (fwdAnims.Count > 0)
         {
-            result["run_fwd"] = fwdAnims[0];
+            result["run_f"] = fwdAnims[0];
             Console.WriteLine();
         }
 
-        var leftAnims = LoadAnimationsFromFile(leftPath, characterBones);
+        var leftAnims = LoadAnimationsFromFile(leftPath);
         if (leftAnims.Count > 0)
         {
-            result["run_left"] = leftAnims[0];
+            result["run_l"] = leftAnims[0];
             Console.WriteLine();
         }
 
-        var rightAnims = LoadAnimationsFromFile(rightPath, characterBones);
+        var rightAnims = LoadAnimationsFromFile(rightPath);
         if (rightAnims.Count > 0)
         {
-            result["run_right"] = rightAnims[0];
+            result["run_r"] = rightAnims[0];
             Console.WriteLine();
         }
 
         if (!string.IsNullOrWhiteSpace(idlePath))
         {
-            var idleAnims = LoadAnimationsFromFile(idlePath, characterBones);
+            var idleAnims = LoadAnimationsFromFile(idlePath);
             if (idleAnims.Count > 0)
             {
-                result["ext_idle"] = idleAnims[0];
+                result["idle"] = idleAnims[0];
                 Console.WriteLine();
             }
         }
 
         if (!string.IsNullOrWhiteSpace(backwardPath))
         {
-            var backAnims = LoadAnimationsFromFile(backwardPath, characterBones);
+            var backAnims = LoadAnimationsFromFile(backwardPath);
             if (backAnims.Count > 0)
             {
-                result["run_back"] = backAnims[0];
+                result["run_b"] = backAnims[0];
                 Console.WriteLine();
             }
         }
@@ -141,16 +126,5 @@ public static class AnimationLoader
         int expected = 3 + (!string.IsNullOrWhiteSpace(idlePath) ? 1 : 0) + (!string.IsNullOrWhiteSpace(backwardPath) ? 1 : 0);
         Console.WriteLine($"[AnimationLoader] ✓ Successfully loaded {result.Count}/{expected} animation sets\n");
         return result;
-    }
-
-    public static void RunDiagnostics(string forwardPath, string leftPath, string rightPath, Dictionary<string, string> characterBones)
-    {
-        Console.WriteLine("\n[AnimationLoader] === Running Diagnostics ===\n");
-        
-        BoneMapper.DiagnoseBonesFromFile(forwardPath, characterBones);
-        BoneMapper.DiagnoseBonesFromFile(leftPath, characterBones);
-        BoneMapper.DiagnoseBonesFromFile(rightPath, characterBones);
-        
-        Console.WriteLine("\n[AnimationLoader] === Diagnostics Complete ===\n");
     }
 }
