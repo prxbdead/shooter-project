@@ -243,8 +243,6 @@ public class Model
 
     private int LoadFirstAvailableTexture(Scene scene, string directory, Material material)
     {
-        // BaseColor covers PBR/FBX exports (Blender, Mixamo, Substance, etc.).
-        // Diffuse covers legacy pipelines. Unknown catches untagged slots.
         TextureType[] preferredTypes = new[]
         {
             TextureType.BaseColor,
@@ -264,7 +262,6 @@ public class Model
                 return textureHandle;
         }
 
-        // Last resort: pick the first image file sitting next to the model.
         if (!string.IsNullOrEmpty(directory))
         {
             foreach (string pattern in new[] { "*.png", "*.jpg", "*.jpeg", "*.tga", "*.bmp" })
@@ -300,8 +297,6 @@ public class Model
 
         string fullPath = Path.IsPathRooted(texturePath) ? texturePath : Path.Combine(directory, texturePath);
 
-        // FBX files often bake the original artist's absolute path.
-        // If that path doesn't exist, try the filename alone inside the model's directory.
         if (!File.Exists(fullPath) && !string.IsNullOrEmpty(directory))
         {
             string localPath = Path.Combine(directory, Path.GetFileName(texturePath));

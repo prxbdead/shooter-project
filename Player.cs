@@ -48,8 +48,7 @@ public class Player
 
     public Vector3 CameraTarget { get; private set; }
 
-    // Applied your new values and moved it slightly higher on the Y axis (0.050 -> 0.070)
-    public Vector3 GunRotation = new Vector3(-42.1f, 308.9f, -14.7f); 
+    public Vector3 GunRotation = new Vector3(-42.0f, 310.0f, -15.0f); 
     public float GunScale = 1.10f;
     public Vector3 GunOffset = new Vector3(0.000f, 0.070f, 0.000f); 
 
@@ -284,30 +283,6 @@ public class Player
         HandleAnimations(forward, targetSpeed);
 
         CameraTarget = Vector3.Lerp(CameraTarget, Position, 15.0f * deltaTime);
-
-        // Keep debug controls active for fine tuning
-        if (input.IsKeyDown(Keys.I)) GunRotation.X += 50f * deltaTime;
-        if (input.IsKeyDown(Keys.K)) GunRotation.X -= 50f * deltaTime;
-        if (input.IsKeyDown(Keys.J)) GunRotation.Y += 50f * deltaTime;
-        if (input.IsKeyDown(Keys.L)) GunRotation.Y -= 50f * deltaTime;
-        if (input.IsKeyDown(Keys.U)) GunRotation.Z += 50f * deltaTime;
-        if (input.IsKeyDown(Keys.O)) GunRotation.Z -= 50f * deltaTime;
-        
-        if (input.IsKeyDown(Keys.Up)) GunScale += 0.5f * deltaTime;
-        if (input.IsKeyDown(Keys.Down)) GunScale -= 0.5f * deltaTime;
-        if (GunScale < 0.01f) GunScale = 0.01f;
-
-        if (input.IsKeyDown(Keys.F)) GunOffset.X -= 0.5f * deltaTime;
-        if (input.IsKeyDown(Keys.H)) GunOffset.X += 0.5f * deltaTime;
-        if (input.IsKeyDown(Keys.T)) GunOffset.Y += 0.5f * deltaTime;
-        if (input.IsKeyDown(Keys.G)) GunOffset.Y -= 0.5f * deltaTime;
-        if (input.IsKeyDown(Keys.Y)) GunOffset.Z += 0.5f * deltaTime;
-        if (input.IsKeyDown(Keys.R)) GunOffset.Z -= 0.5f * deltaTime;
-
-        if (input.IsKeyPressed(Keys.Enter)) 
-        {
-            Console.WriteLine($"Rotation: new Vector3({GunRotation.X:F1}f, {GunRotation.Y:F1}f, {GunRotation.Z:F1}f); Scale: {GunScale:F2}f; Offset: new Vector3({GunOffset.X:F3}f, {GunOffset.Y:F3}f, {GunOffset.Z:F3}f);");
-        }
     }
 
     private void ProcessCollision(Vector3 finalMove)

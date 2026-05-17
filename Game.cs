@@ -14,6 +14,7 @@ public class Game : GameWindow
     private Shader hudShader;
     private Model mapModel;
     private Player player;
+    private Skybox skybox;
     private int debugCapsuleVAO, debugCapsuleVBO;
     private int debugCapsuleVertexCount;
     private int debugMapVAO, debugMapVBO;
@@ -193,6 +194,8 @@ public class Game : GameWindow
         mapModel = new Model("assets/de_dust_2/de_dust_2.obj");
         GenerateMapCollisionMesh();
 
+        skybox = new Skybox("assets/skyboxes/desert.png");
+
         player = new Player(new Vector3(20f, 2f, -43f), "assets/characters/t/model.fbx", mapModel);
 
         camera.Distance = 8.0f;
@@ -331,7 +334,7 @@ public class Game : GameWindow
         debugShader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
         debugShader.SetMatrix4("view", camera.GetViewMatrix(player.Position));
         debugShader.SetMatrix4("model", Matrix4.Identity);
-        debugShader.SetVector4("debugColor", new Vector4(1.0f, 0.4f, 0.0f, 1.0f)); // orange
+        debugShader.SetVector4("debugColor", new Vector4(1.0f, 0.4f, 0.0f, 1.0f));
 
         GL.Disable(EnableCap.CullFace);
         GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Line);
@@ -421,6 +424,8 @@ public class Game : GameWindow
     {
         base.OnRenderFrame(e);
         GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+
+        skybox.Draw(camera.GetViewMatrix(player.CameraTarget), camera.GetProjectionMatrix(Size.X / (float)Size.Y));
 
         shader.Use();
         shader.SetMatrix4("view", camera.GetViewMatrix(player.CameraTarget));

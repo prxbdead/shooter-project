@@ -1,4 +1,3 @@
-// Weapon.cs
 using System;
 using OpenTK.Mathematics;
 
