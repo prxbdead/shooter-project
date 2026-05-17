@@ -36,15 +36,8 @@ public class Animator
 
     public List<Matrix4> BoneTransforms { get; private set; } = new List<Matrix4>();
 
-    // World-space transform for every node in the hierarchy, keyed by node name.
-    // Use this to attach props (weapons, hats, etc.) to any bone.
-    // Unlike BoneTransforms, these do NOT include the inverse bind-pose offset,
-    // so they represent the actual position/orientation of the bone in model space.
     public Dictionary<string, Matrix4> BoneWorldTransforms { get; private set; } = new Dictionary<string, Matrix4>();
 
-    // Fallback map for custom-named skeletons. For standard Mixamo skeletons
-    // (bones named mixamorig_*) the colon→underscore auto-mapping handles everything
-    // and this table is never consulted.
     private static readonly Dictionary<string, string> MixamoToTargetMap = new(StringComparer.OrdinalIgnoreCase)
     {
         { "mixamorig:Hips", "pelvis_69" },
@@ -185,14 +178,10 @@ public class Animator
 
             if (skeletonBoneNames.Contains(cleanName))
             {
-                // Channel name matches a skeleton bone directly.
                 targetBone = cleanName;
             }
             else
             {
-                // Mixamo animation FBX uses "mixamorig:BoneName" (colon).
-                // Mixamo model FBX uses "mixamorig_BoneName" (underscore).
-                // Auto-convert so no per-bone entry is needed in the table.
                 string underscoreName = cleanName.Replace(':', '_');
                 if (skeletonBoneNames.Contains(underscoreName))
                 {
@@ -201,7 +190,6 @@ public class Animator
                 else if (MixamoToTargetMap.TryGetValue(cleanName, out string? mappedName)
                          && skeletonBoneNames.Contains(mappedName))
                 {
-                    // Legacy fallback for custom-named skeletons.
                     targetBone = mappedName;
                 }
             }
@@ -272,8 +260,6 @@ public class Animator
 
         Matrix4 globalTransform = localTransform * parentTransform;
 
-        // Store the raw world transform for every node so anything can be
-        // attached to any bone by name (weapons, accessories, IK targets, etc.).
         BoneWorldTransforms[node.Name] = globalTransform;
 
         if (boneBindings.TryGetValue(node.Name, out BoneBinding? binding))
@@ -306,7 +292,15 @@ public class Animator
         {
             Vector3D animatedPos = GetInterpolatedVector(bc.PositionChannel.PositionKeys, currentTime, ticksPerSecond);
             Vector3D firstKeyPos = bc.PositionChannel.PositionKeys[0].Value;
-            pos = basePos + (animatedPos - firstKeyPos);
+
+            if (node.Name.Contains("Hips", StringComparison.OrdinalIgnoreCase))
+            {
+                pos = new Vector3D(basePos.X, animatedPos.Y, basePos.Z);
+            }
+            else
+            {
+                pos = basePos + (animatedPos - firstKeyPos);
+            }
         }
 
         OpenTK.Mathematics.Quaternion baseRotation = new OpenTK.Mathematics.Quaternion(baseRot.X, baseRot.Y, baseRot.Z, baseRot.W);
@@ -414,5 +408,26 @@ public class Animator
             matrix.A2, matrix.B2, matrix.C2, matrix.D2,
             matrix.A3, matrix.B3, matrix.C3, matrix.D3,
             matrix.A4, matrix.B4, matrix.C4, matrix.D4);
+    }
+
+    public bool TryGetBoneTransform(string genericName, out Matrix4 transform)
+    {
+        if (BoneWorldTransforms.TryGetValue(genericName, out transform)) return true;
+        
+        string underscoreName = genericName.Replace(':', '_');
+        if (BoneWorldTransforms.TryGetValue(underscoreName, out transform)) return true;
+
+        string shortName = genericName.Contains(':') ? genericName.Split(':')[1] : genericName;
+        foreach (var kvp in BoneWorldTransforms)
+        {
+            if (kvp.Key.IndexOf(shortName, StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                transform = kvp.Value;
+                return true;
+            }
+        }
+
+        transform = Matrix4.Identity;
+        return false;
     }
 }

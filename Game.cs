@@ -207,7 +207,7 @@ public class Game : GameWindow
         const int vSegs = 8;
         float R = Player.PlayerRadius;
         float capBot = R;
-        float capTop = Player.PlayerHeight - R;
+        float capTop = Player.StandingHeight - R;
 
         void Line(float x1, float y1, float z1, float x2, float y2, float z2)
         {
@@ -309,11 +309,14 @@ public class Game : GameWindow
 
     private void DrawCapsuleHitbox()
     {
+        float debugScaleY = player.Hitbox.Height / Player.StandingHeight;
+        Matrix4 debugModel = Matrix4.CreateScale(1.0f, debugScaleY, 1.0f) * Matrix4.CreateTranslation(player.Position);
+
         debugShader.Use();
         debugShader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
         debugShader.SetMatrix4("view", camera.GetViewMatrix(player.Position));
-        debugShader.SetMatrix4("model", Matrix4.CreateTranslation(player.Position));
-        debugShader.SetVector4("debugColor", new Vector4(0.0f, 1.0f, 0.0f, 1.0f)); // green
+        debugShader.SetMatrix4("model", debugModel);
+        debugShader.SetVector4("debugColor", new Vector4(0.0f, 1.0f, 0.0f, 1.0f));
 
         GL.Disable(EnableCap.CullFace);
         GL.BindVertexArray(debugCapsuleVAO);
@@ -420,7 +423,7 @@ public class Game : GameWindow
         GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
         shader.Use();
-        shader.SetMatrix4("view", camera.GetViewMatrix(player.Position));
+        shader.SetMatrix4("view", camera.GetViewMatrix(player.CameraTarget));
         shader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
         shader.SetMatrix4("model", Matrix4.Identity);
         mapModel.Draw(shader);

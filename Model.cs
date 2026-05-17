@@ -421,4 +421,29 @@ public class Model
         }
         return false;
     }
+
+    public bool TryGetNodeTransform(string nodeName, out Matrix4 transform)
+    {
+        transform = Matrix4.Identity;
+        if (RootNode == null) return false;
+        return FindNodeTransform(RootNode, Matrix4.Identity, nodeName, ref transform);
+    }
+
+    private bool FindNodeTransform(Node node, Matrix4 parentTransform, string name, ref Matrix4 result)
+    {
+        Matrix4 local = Animator.ToOpenTk(node.Transform);
+        Matrix4 global = local * parentTransform;
+
+        if (node.Name == name)
+        {
+            result = global;
+            return true;
+        }
+
+        foreach (var child in node.Children)
+        {
+            if (FindNodeTransform(child, global, name, ref result)) return true;
+        }
+        return false;
+    }
 }

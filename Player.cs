@@ -7,13 +7,10 @@ public class Player
 {
     public Vector3 Position { get; set; }
     public float Yaw { get; set; } = -90.0f;
-    public float Speed { get; set; } = 5.0f;
     public float Scale { get; set; } = 1f;
 
     public Capsule Hitbox { get; private set; }
 
-    // Skeleton uses "mixamorig:BoneName" (colon). These must match exactly.
-    // Pelvis/Hips drives hip bob so it must be in this set too.
     private static readonly HashSet<string> BothLegBones = new()
     {
         "mixamorig:Hips",
@@ -21,180 +18,159 @@ public class Player
         "mixamorig:RightUpLeg", "mixamorig:RightLeg", "mixamorig:RightFoot", "mixamorig:RightToeBase"
     };
 
-    private Vector3 velocity = Vector3.Zero;
-    private const float Gravity = -20.0f;
-    private const float StepHeight = 0.2f;
-    public const float PlayerHeight = 1.2f;
-    public const float PlayerRadius = 0.25f;
-
+    public Vector3 Velocity;
     private bool isGrounded = false;
+    private bool isCrouching = false;
     private Model playerModel;
     private Model mapModel;
     private Animator? animator;
-    private string currentAnimationState = string.Empty;
     
+    public const float PlayerRadius = 0.25f;
+    public const float StandingHeight = 1.2f;   
+    public const float CrouchHeight = 0.9f;     
+    private const float StepHeight = 0.2f;
+
+    private const float MaxRunSpeed = 4.16f;    
+    private const float MaxWalkSpeed = 2.16f;   
+    private const float MaxCrouchSpeed = 1.41f; 
+    private const float AirSpeedCap = 0.5f;     
+    private const float GroundAccel = 10.0f;
+    private const float AirAccel = 100.0f; 
+    private const float Friction = 4.0f;
+    private const float StopSpeed = 1.66f;      
+    private const float Gravity = -13.33f;      
+    private const float JumpVelocity = 5.0f;    
+
+    public Weapon? CurrentWeapon { get; private set; }
+
+    private string currentBaseAnimation = string.Empty;
     private string currentLegAnimation = "idle";
-    private enum MovementDirection { None, Forward, Left, Right, Backward }
-    private MovementDirection lastMovementDirection = MovementDirection.None;
+
+    public Vector3 CameraTarget { get; private set; }
+
+    // Applied your new values and moved it slightly higher on the Y axis (0.050 -> 0.070)
+    public Vector3 GunRotation = new Vector3(-42.1f, 308.9f, -14.7f); 
+    public float GunScale = 1.10f;
+    public Vector3 GunOffset = new Vector3(0.000f, 0.070f, 0.000f); 
 
     public Player(Vector3 spawnPosition, string modelPath, Model mapCollisionModel)
     {
         Position = spawnPosition;
         playerModel = new Model(modelPath);
         mapModel = mapCollisionModel;
-        Hitbox = new Capsule(Position, Position + Vector3.UnitY * PlayerHeight, PlayerRadius, PlayerHeight);
+        Hitbox = new Capsule(Position, Position + Vector3.UnitY * StandingHeight, PlayerRadius, StandingHeight);
 
         if (playerModel.BoneCount > 0 && playerModel.RootNode != null)
         {
             animator = new Animator(playerModel.RootNode, playerModel.GlobalInverseTransform, playerModel.BoneBindings);
-
-            for (int i = 0; i < playerModel.Animations.Count; i++)
-            {
-                animator.AddAnimation(playerModel.Animations[i], playerModel.Animations[i].Name);
-            }
-
-            Console.WriteLine("\n[Player] === CHARACTER SKELETON ===");
-            foreach (var boneName in playerModel.BoneBindings.Keys)
-            {
-                Console.WriteLine($"  - {boneName}");
-            }
-            Console.WriteLine();
-
-            LoadLegAnimations();
-
-            currentAnimationState = "idle";
-            animator.PlayAnimation("idle", "base");
+            LoadAllAnimations();
+            PlayBaseAnimation("idle");
         }
 
-        if (playerModel.Height > 0)
+        if (playerModel.Height > 0) Scale = StandingHeight / playerModel.Height;
+
+        const string gunPath = "assets/weapons/m4a4.glb";
+        if (System.IO.File.Exists(gunPath))
         {
-            Scale = PlayerHeight / playerModel.Height;
+            CurrentWeapon = new Weapon(gunPath, "mixamorig:RightHand", "v_weapon_m4a1_trigger_1");
         }
     }
 
-    private void LoadLegAnimations()
+    private void LoadAllAnimations()
     {
         if (animator == null) return;
 
-        // Using the debug print to ensure you can see exactly what the fbx contains
-        AnimationLoader.DebugPrintAnimationBones("assets/animations/idle.fbx");
-
-        Console.WriteLine("[Player] Attempting to load leg animations from FBX files...\n");
-
-        var animationSet = AnimationLoader.LoadAnimationSet(
-            "assets/animations/run_f.fbx",
-            "assets/animations/run_l.fbx",
-            "assets/animations/run_r.fbx",
-            "assets/animations/idle.fbx",
-            "assets/animations/run_b.fbx"
-        );
-
-        foreach (var kvp in animationSet)
-        {
-            animator.AddAnimation(kvp.Value, kvp.Key);
-            Console.WriteLine($"[Player] ✓ Added animation: {kvp.Key}");
-        }
-
-        Console.WriteLine($"[Player] Leg animation load complete. Total animations: {animationSet.Count}/5\n");
-    }
-
-    private string? ResolveAnimationName(string requestedName)
-    {
-        if (animator == null) return null;
-
-        if (animator.HasAnimation(requestedName)) return requestedName;
-
-        if (requestedName.Equals("idle", StringComparison.OrdinalIgnoreCase))
-        {
-            return animator.HasAnimation("idle") ? "idle" : null;
-        }
-
-        string capitalized = char.ToUpper(requestedName[0]) + requestedName.Substring(1);
-        if (animator.HasAnimation(capitalized)) return capitalized;
-
-        string lower = requestedName.ToLowerInvariant();
-        foreach (var animation in playerModel.Animations)
-        {
-            string candidateLower = animation.Name.ToLowerInvariant();
-            if (candidateLower == lower || candidateLower.Contains(lower) || lower.Contains(candidateLower))
-                return animation.Name;
-        }
-
-        return null;
-    }
-
-    private MovementDirection GetMovementDirection(Vector3 moveDirection, Vector3 cameraForward)
-    {
-        if (moveDirection == Vector3.Zero)
-            return MovementDirection.None;
-
-        Vector3 cameraRight = Vector3.Normalize(Vector3.Cross(cameraForward, Vector3.UnitY));
-        float forwardAmount = Vector3.Dot(moveDirection, cameraForward);
-        float rightAmount = Vector3.Dot(moveDirection, cameraRight);
-
-        if (Math.Abs(forwardAmount) >= Math.Abs(rightAmount))
-        {
-            if (forwardAmount >= 0f)
-                return MovementDirection.Forward;
-            return MovementDirection.Backward;
-        }
-
-        if (rightAmount >= 0f)
-            return MovementDirection.Right;
-        return MovementDirection.Left;
-    }
-
-    private MovementDirection GetMovementDirectionFromInput(KeyboardState input)
-    {
-        bool w = input.IsKeyDown(Keys.W);
-        bool a = input.IsKeyDown(Keys.A);
-        bool s = input.IsKeyDown(Keys.S);
-        bool d = input.IsKeyDown(Keys.D);
-
-        if (w && !a && !s && !d) return MovementDirection.Forward;
-        if (s && !a && !w && !d) return MovementDirection.Backward;
-        if (a && !w && !s && !d) return MovementDirection.Left;
-        if (d && !a && !w && !s) return MovementDirection.Right;
-
-        if (w && !s) return MovementDirection.Forward;
-        if (s && !w) return MovementDirection.Backward;
-        if (a && !d) return MovementDirection.Left;
-        if (d && !a) return MovementDirection.Right;
-
-        return MovementDirection.None;
-    }
-
-    private void PlayLegAnimation(MovementDirection direction)
-    {
-        if (animator == null)
-            return;
-
-        string? animationName = direction switch
-        {
-            MovementDirection.Forward => "run_f",
-            MovementDirection.Left => "run_l",
-            MovementDirection.Right => "run_r",
-            MovementDirection.Backward => "run_b",
-            _ => null
+        string[] animFiles = {
+            "crouch_back", "crouch_back_left", "crouch_back_right", "crouch_fwd",
+            "crouch_fwd_left", "crouch_fwd_right", "crouch_idle", "crouch_left",
+            "crouch_right", "fall", "float", "idle", "jump",
+            "run_back", "run_back_left", "run_back_right", "run_fwd",
+            "run_fwd_left", "run_fwd_right", "run_left", "run_right"
         };
 
-        if (animationName == "run_b" && !animator.HasAnimation("run_b"))
+        foreach (var file in animFiles)
         {
-            animationName = "run_f";
+            var anims = AnimationLoader.LoadAnimationsFromFile($"assets/animations/{file}.fbx");
+            if (anims.Count > 0) animator.AddAnimation(anims[0], file);
         }
+    }
 
-        if (animationName != null && currentLegAnimation != animationName)
+    private string GetDirectionalAnimationSuffix(Vector3 horizontalVelocity, Vector3 cameraForward)
+    {
+        if (horizontalVelocity.LengthSquared < 0.01f) return "idle";
+
+        Vector3 moveDir = horizontalVelocity.Normalized();
+        Vector3 cameraRight = Vector3.Normalize(Vector3.Cross(cameraForward, Vector3.UnitY));
+
+        float forwardDot = Vector3.Dot(moveDir, cameraForward);
+        float rightDot = Vector3.Dot(moveDir, cameraRight);
+
+        float angle = MathHelper.RadiansToDegrees((float)Math.Atan2(rightDot, forwardDot));
+
+        if (angle > -22.5f && angle <= 22.5f) return "fwd";
+        if (angle > 22.5f && angle <= 67.5f) return "fwd_right";
+        if (angle > 67.5f && angle <= 112.5f) return "right";
+        if (angle > 112.5f && angle <= 157.5f) return "back_right";
+        if (angle > 157.5f || angle <= -157.5f) return "back";
+        if (angle > -157.5f && angle <= -112.5f) return "back_left";
+        if (angle > -112.5f && angle <= -67.5f) return "left";
+        if (angle > -67.5f && angle <= -22.5f) return "fwd_left";
+
+        return "fwd";
+    }
+
+    private void HandleAnimations(Vector3 cameraForward, float currentTargetSpeed)
+    {
+        if (animator == null) return;
+
+        Vector3 horizontalVel = new Vector3(Velocity.X, 0, Velocity.Z);
+        float speed = horizontalVel.Length;
+
+        if (!isGrounded)
         {
-            if (animator.HasAnimation(animationName))
+            string airAnim = "jump";
+            if (Velocity.Y < -4.0f) airAnim = "fall";
+            else if (Velocity.Y >= -4.0f && Velocity.Y < 2.0f) airAnim = "float";
+
+            PlayBaseAnimation(airAnim);
+            StopLegAnimation();
+        }
+        else
+        {
+            string suffix = GetDirectionalAnimationSuffix(horizontalVel, cameraForward);
+            string baseIdle = isCrouching ? "crouch_idle" : "idle";
+
+            if (suffix == "idle")
             {
-                currentLegAnimation = animationName;
-                animator.PlayAnimation(animationName, "legs", BothLegBones, 1.0f);
+                StopLegAnimation();
+                PlayBaseAnimation(baseIdle);
             }
             else
             {
-                Console.WriteLine($"[Player] WARNING: Animation not found: {animationName}");
+                PlayBaseAnimation(baseIdle);
+                string legAnim = isCrouching ? ("crouch_" + suffix) : ("run_" + suffix);
+
+                if (currentLegAnimation != legAnim && animator.HasAnimation(legAnim))
+                {
+                    currentLegAnimation = legAnim;
+                    animator.PlayAnimation(legAnim, "legs", BothLegBones, 1.0f);
+                }
+
+                float normalizedSpeed = Math.Clamp(speed / MaxRunSpeed, 0.45f, 1.0f);
+                if (isCrouching) normalizedSpeed = Math.Clamp(speed / MaxCrouchSpeed, 0.6f, 1.0f);
+                
+                animator.SetLayerPlaybackSpeed("legs", normalizedSpeed);
             }
         }
+    }
+
+    private void PlayBaseAnimation(string stateName)
+    {
+        if (animator == null) return;
+        if (currentBaseAnimation == stateName) return;
+
+        currentBaseAnimation = stateName;
+        animator.PlayAnimation(stateName, "base");
     }
 
     private void StopLegAnimation()
@@ -206,231 +182,188 @@ public class Player
         }
     }
 
+    private void ApplyFriction(float deltaTime)
+    {
+        Vector3 vec = Velocity;
+        vec.Y = 0;
+        float speed = vec.Length;
+        if (speed < 0.1f)
+        {
+            Velocity.X = 0;
+            Velocity.Z = 0;
+            return;
+        }
+
+        float drop = 0;
+        if (isGrounded)
+        {
+            float control = speed < StopSpeed ? StopSpeed : speed;
+            drop = control * Friction * deltaTime;
+        }
+
+        float newSpeed = speed - drop;
+        if (newSpeed < 0) newSpeed = 0;
+        newSpeed /= speed;
+
+        Velocity.X *= newSpeed;
+        Velocity.Z *= newSpeed;
+    }
+
+    private void PM_Accelerate(Vector3 wishDir, float wishSpeed, float accel, float deltaTime)
+    {
+        float currentSpeed = Vector3.Dot(Velocity, wishDir);
+        float addSpeed = wishSpeed - currentSpeed;
+        if (addSpeed <= 0) return;
+
+        float accelSpeed = accel * deltaTime * wishSpeed;
+        if (accelSpeed > addSpeed) accelSpeed = addSpeed;
+
+        Velocity += wishDir * accelSpeed;
+    }
+
     public void Update(KeyboardState input, float cameraYaw, float deltaTime)
     {
         if (animator != null) animator.Update(deltaTime);
 
-        if (!isGrounded)
+        if (input.IsKeyDown(Keys.LeftControl))
         {
-            velocity.Y += Gravity * deltaTime;
-            velocity.Y = Math.Max(velocity.Y, -50f);
+            isCrouching = true;
+            Hitbox.Height = CrouchHeight;
+        }
+        else if (isCrouching)
+        {
+            Capsule standCheck = new Capsule(
+                Position + Vector3.UnitY * Hitbox.Radius,
+                Position + Vector3.UnitY * (StandingHeight - Hitbox.Radius),
+                Hitbox.Radius,
+                StandingHeight
+            );
+
+            if (mapModel == null || !mapModel.IsCapsuleColliding(standCheck))
+            {
+                isCrouching = false;
+                Hitbox.Height = StandingHeight;
+            }
         }
 
-        if (input.IsKeyDown(Keys.Space) && isGrounded)
+        float targetSpeed = MaxRunSpeed;
+        if (isCrouching) targetSpeed = MaxCrouchSpeed;
+        else if (input.IsKeyDown(Keys.LeftShift)) targetSpeed = MaxWalkSpeed;
+
+        Vector3 forward = new Vector3((float)Math.Cos(MathHelper.DegreesToRadians(cameraYaw)), 0, (float)Math.Sin(MathHelper.DegreesToRadians(cameraYaw))).Normalized();
+        Vector3 right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
+        Yaw = MathHelper.RadiansToDegrees((float)Math.Atan2(-forward.Z, forward.X));
+
+        Vector3 wishDir = Vector3.Zero;
+        if (input.IsKeyDown(Keys.W)) wishDir += forward;
+        if (input.IsKeyDown(Keys.S)) wishDir -= forward;
+        if (input.IsKeyDown(Keys.A)) wishDir -= right;
+        if (input.IsKeyDown(Keys.D)) wishDir += right;
+        if (wishDir != Vector3.Zero) wishDir.Normalize();
+
+        if (isGrounded)
         {
-            velocity.Y = 6.0f;
-            isGrounded = false;
-            PlayAnimation("jump");
-        }
+            ApplyFriction(deltaTime);
+            PM_Accelerate(wishDir, targetSpeed, GroundAccel, deltaTime);
 
-        Vector3 front = new Vector3(
-            (float)Math.Cos(MathHelper.DegreesToRadians(cameraYaw)),
-            0,
-            (float)Math.Sin(MathHelper.DegreesToRadians(cameraYaw))
-        ).Normalized();
-
-        Yaw = MathHelper.RadiansToDegrees((float)Math.Atan2(-front.Z, front.X));
-
-        Vector3 right = Vector3.Normalize(Vector3.Cross(front, Vector3.UnitY));
-        Vector3 moveDirection = Vector3.Zero;
-
-        if (input.IsKeyDown(Keys.W)) moveDirection += front;
-        if (input.IsKeyDown(Keys.S)) moveDirection -= front;
-        if (input.IsKeyDown(Keys.A)) moveDirection -= right;
-        if (input.IsKeyDown(Keys.D)) moveDirection += right;
-
-        if (moveDirection != Vector3.Zero)
-        {
-            moveDirection.Normalize();
-            
-            MovementDirection direction = GetMovementDirectionFromInput(input);
-            if (direction != lastMovementDirection)
+            if (input.IsKeyDown(Keys.Space))
             {
-                PlayLegAnimation(direction);
-                lastMovementDirection = direction;
+                Velocity.Y = JumpVelocity;
+                isGrounded = false;
             }
-
-            if (animator != null)
-            {
-                float normalizedSpeed = Math.Clamp(Speed / 6.5f, 0.6f, 0.85f);
-                animator.SetLayerPlaybackSpeed("legs", normalizedSpeed);
-            }
-            
-            PlayAnimation("idle");
         }
         else
         {
-            PlayAnimation("idle");
-            StopLegAnimation();
-            lastMovementDirection = MovementDirection.None;
-
-            if (animator != null)
-            {
-                animator.SetLayerPlaybackSpeed("legs", 0.65f);
-            }
+            Velocity.Y += Gravity * deltaTime;
+            Velocity.Y = Math.Max(Velocity.Y, -50f);
+            PM_Accelerate(wishDir, Math.Min(targetSpeed, AirSpeedCap), AirAccel, deltaTime);
         }
 
-        Vector3 horizontalMove = moveDirection * Speed * deltaTime;
-        Vector3 verticalMove = Vector3.UnitY * velocity.Y * deltaTime;
-        Vector3 finalMove = horizontalMove + verticalMove;
-        Vector3 newPosition = Position + finalMove;
+        ProcessCollision(Velocity * deltaTime);
 
-        Capsule testHitbox = new Capsule(
-            newPosition + Vector3.UnitY * Hitbox.Radius,
-            newPosition + Vector3.UnitY * (PlayerHeight - Hitbox.Radius),
-            Hitbox.Radius,
-            Hitbox.Height
-        );
+        HandleAnimations(forward, targetSpeed);
 
-        if (mapModel == null || !mapModel.IsCapsuleColliding(testHitbox))
+        CameraTarget = Vector3.Lerp(CameraTarget, Position, 15.0f * deltaTime);
+
+        // Keep debug controls active for fine tuning
+        if (input.IsKeyDown(Keys.I)) GunRotation.X += 50f * deltaTime;
+        if (input.IsKeyDown(Keys.K)) GunRotation.X -= 50f * deltaTime;
+        if (input.IsKeyDown(Keys.J)) GunRotation.Y += 50f * deltaTime;
+        if (input.IsKeyDown(Keys.L)) GunRotation.Y -= 50f * deltaTime;
+        if (input.IsKeyDown(Keys.U)) GunRotation.Z += 50f * deltaTime;
+        if (input.IsKeyDown(Keys.O)) GunRotation.Z -= 50f * deltaTime;
+        
+        if (input.IsKeyDown(Keys.Up)) GunScale += 0.5f * deltaTime;
+        if (input.IsKeyDown(Keys.Down)) GunScale -= 0.5f * deltaTime;
+        if (GunScale < 0.01f) GunScale = 0.01f;
+
+        if (input.IsKeyDown(Keys.F)) GunOffset.X -= 0.5f * deltaTime;
+        if (input.IsKeyDown(Keys.H)) GunOffset.X += 0.5f * deltaTime;
+        if (input.IsKeyDown(Keys.T)) GunOffset.Y += 0.5f * deltaTime;
+        if (input.IsKeyDown(Keys.G)) GunOffset.Y -= 0.5f * deltaTime;
+        if (input.IsKeyDown(Keys.Y)) GunOffset.Z += 0.5f * deltaTime;
+        if (input.IsKeyDown(Keys.R)) GunOffset.Z -= 0.5f * deltaTime;
+
+        if (input.IsKeyPressed(Keys.Enter)) 
         {
-            Position = newPosition;
+            Console.WriteLine($"Rotation: new Vector3({GunRotation.X:F1}f, {GunRotation.Y:F1}f, {GunRotation.Z:F1}f); Scale: {GunScale:F2}f; Offset: new Vector3({GunOffset.X:F3}f, {GunOffset.Y:F3}f, {GunOffset.Z:F3}f);");
         }
-        else
+    }
+
+    private void ProcessCollision(Vector3 finalMove)
+    {
+        bool wasGrounded = isGrounded;
+        Vector3 originalPos = Position;
+        
+        Vector3 slidePos = CalculateSlideMove(Position, finalMove);
+        
+        bool hitHorizontally = Math.Abs(slidePos.X - (originalPos.X + finalMove.X)) > 0.001f || 
+                            Math.Abs(slidePos.Z - (originalPos.Z + finalMove.Z)) > 0.001f;
+
+        Vector3 newPos = slidePos;
+        bool snappedDown = false; 
+
+        if (wasGrounded && hitHorizontally && (finalMove.X != 0 || finalMove.Z != 0))
         {
-            Vector3 verticalPosition = Position + verticalMove;
-            Capsule verticalHitbox = new Capsule(
-                verticalPosition + Vector3.UnitY * Hitbox.Radius,
-                verticalPosition + Vector3.UnitY * (PlayerHeight - Hitbox.Radius),
-                Hitbox.Radius,
-                Hitbox.Height
-            );
+            Vector3 stepUpPos = CalculateSlideMove(originalPos, Vector3.UnitY * StepHeight);
+            Vector3 stepForwardPos = CalculateSlideMove(stepUpPos, new Vector3(finalMove.X, 0, finalMove.Z));
+            Vector3 stepDownPos = CalculateSlideMove(stepForwardPos, -Vector3.UnitY * StepHeight);
 
-            if (mapModel == null || !mapModel.IsCapsuleColliding(verticalHitbox))
+            float slideDistSq = new Vector2(slidePos.X - originalPos.X, slidePos.Z - originalPos.Z).LengthSquared;
+            float stepDistSq = new Vector2(stepDownPos.X - originalPos.X, stepDownPos.Z - originalPos.Z).LengthSquared;
+
+            if (stepDistSq > slideDistSq)
             {
-                Position = verticalPosition;
-            }
-            else if (velocity.Y > 0f)
-            {
-                velocity.Y = 0f;
-            }
-
-            Vector3 horizTargetPosition = Position + horizontalMove;
-            Capsule horizHitbox = new Capsule(
-                horizTargetPosition + Vector3.UnitY * Hitbox.Radius,
-                horizTargetPosition + Vector3.UnitY * (PlayerHeight - Hitbox.Radius),
-                Hitbox.Radius,
-                Hitbox.Height
-            );
-
-            if (mapModel == null || !mapModel.IsCapsuleColliding(horizHitbox))
-            {
-                Position = horizTargetPosition;
-            }
-            else
-            {
-                bool resolved = false;
-
-                if (isGrounded)
-                {
-                    Vector3 raisedPosition = Position + Vector3.UnitY * StepHeight;
-                    Capsule raisedHitbox = new Capsule(raisedPosition + Vector3.UnitY * Hitbox.Radius, raisedPosition + Vector3.UnitY * (PlayerHeight - Hitbox.Radius), Hitbox.Radius, Hitbox.Height);
-                    if (mapModel == null || !mapModel.IsCapsuleColliding(raisedHitbox))
-                    {
-                        Vector3 raisedForwardPosition = raisedPosition + horizontalMove;
-                        Capsule raisedForwardHitbox = new Capsule(raisedForwardPosition + Vector3.UnitY * Hitbox.Radius, raisedForwardPosition + Vector3.UnitY * (PlayerHeight - Hitbox.Radius), Hitbox.Radius, Hitbox.Height);
-                        if (mapModel == null || !mapModel.IsCapsuleColliding(raisedForwardHitbox))
-                        {
-                            Vector3 finalStepPosition = raisedForwardPosition;
-                            for (float h = 0.05f; h <= StepHeight; h += 0.05f)
-                            {
-                                Vector3 testDownPos = raisedForwardPosition - Vector3.UnitY * h;
-                                Capsule testDownHitbox = new Capsule(testDownPos + Vector3.UnitY * Hitbox.Radius, testDownPos + Vector3.UnitY * (PlayerHeight - Hitbox.Radius), Hitbox.Radius, Hitbox.Height);
-                                if (mapModel != null && mapModel.IsCapsuleColliding(testDownHitbox)) break;
-                                finalStepPosition = testDownPos;
-                            }
-                            Position = finalStepPosition;
-                            resolved = true;
-                        }
-                    }
-                }
-
-                if (!resolved)
-                {
-                    Vector3 deltaX = new Vector3(horizontalMove.X, 0f, 0f);
-                    Vector3 slideX = Position + deltaX;
-                    Capsule slideXHitbox = new Capsule(slideX + Vector3.UnitY * Hitbox.Radius, slideX + Vector3.UnitY * (PlayerHeight - Hitbox.Radius), Hitbox.Radius, Hitbox.Height);
-
-                    if (mapModel == null || !mapModel.IsCapsuleColliding(slideXHitbox))
-                    {
-                        Position = slideX;
-                        resolved = true;
-                    }
-                    else if (isGrounded)
-                    {
-                        Vector3 raisedPosition = Position + Vector3.UnitY * StepHeight;
-                        Capsule raisedHitbox = new Capsule(raisedPosition + Vector3.UnitY * Hitbox.Radius, raisedPosition + Vector3.UnitY * (PlayerHeight - Hitbox.Radius), Hitbox.Radius, Hitbox.Height);
-                        if (mapModel == null || !mapModel.IsCapsuleColliding(raisedHitbox))
-                        {
-                            Vector3 raisedForwardPosition = raisedPosition + deltaX;
-                            Capsule raisedForwardHitbox = new Capsule(raisedForwardPosition + Vector3.UnitY * Hitbox.Radius, raisedForwardPosition + Vector3.UnitY * (PlayerHeight - Hitbox.Radius), Hitbox.Radius, Hitbox.Height);
-                            if (mapModel == null || !mapModel.IsCapsuleColliding(raisedForwardHitbox))
-                            {
-                                Vector3 finalStepPosition = raisedForwardPosition;
-                                for (float h = 0.05f; h <= StepHeight; h += 0.05f)
-                                {
-                                    Vector3 testDownPos = raisedForwardPosition - Vector3.UnitY * h;
-                                    Capsule testDownHitbox = new Capsule(testDownPos + Vector3.UnitY * Hitbox.Radius, testDownPos + Vector3.UnitY * (PlayerHeight - Hitbox.Radius), Hitbox.Radius, Hitbox.Height);
-                                    if (mapModel != null && mapModel.IsCapsuleColliding(testDownHitbox)) break;
-                                    finalStepPosition = testDownPos;
-                                }
-                                Position = finalStepPosition;
-                                resolved = true;
-                            }
-                        }
-                    }
-                }
-
-                if (!resolved)
-                {
-                    Vector3 deltaZ = new Vector3(0f, 0f, horizontalMove.Z);
-                    Vector3 slideZ = Position + deltaZ;
-                    Capsule slideZHitbox = new Capsule(slideZ + Vector3.UnitY * Hitbox.Radius, slideZ + Vector3.UnitY * (PlayerHeight - Hitbox.Radius), Hitbox.Radius, Hitbox.Height);
-
-                    if (mapModel == null || !mapModel.IsCapsuleColliding(slideZHitbox))
-                    {
-                        Position = slideZ;
-                    }
-                    else if (isGrounded)
-                    {
-                        Vector3 raisedPosition = Position + Vector3.UnitY * StepHeight;
-                        Capsule raisedHitbox = new Capsule(raisedPosition + Vector3.UnitY * Hitbox.Radius, raisedPosition + Vector3.UnitY * (PlayerHeight - Hitbox.Radius), Hitbox.Radius, Hitbox.Height);
-                        if (mapModel == null || !mapModel.IsCapsuleColliding(raisedHitbox))
-                        {
-                            Vector3 raisedForwardPosition = raisedPosition + deltaZ;
-                            Capsule raisedForwardHitbox = new Capsule(raisedForwardPosition + Vector3.UnitY * Hitbox.Radius, raisedForwardPosition + Vector3.UnitY * (PlayerHeight - Hitbox.Radius), Hitbox.Radius, Hitbox.Height);
-                            if (mapModel == null || !mapModel.IsCapsuleColliding(raisedForwardHitbox))
-                            {
-                                Vector3 finalStepPosition = raisedForwardPosition;
-                                for (float h = 0.05f; h <= StepHeight; h += 0.05f)
-                                {
-                                    Vector3 testDownPos = raisedForwardPosition - Vector3.UnitY * h;
-                                    Capsule testDownHitbox = new Capsule(testDownPos + Vector3.UnitY * Hitbox.Radius, testDownPos + Vector3.UnitY * (PlayerHeight - Hitbox.Radius), Hitbox.Radius, Hitbox.Height);
-                                    if (mapModel != null && mapModel.IsCapsuleColliding(testDownHitbox)) break;
-                                    finalStepPosition = testDownPos;
-                                }
-                                Position = finalStepPosition;
-                            }
-                        }
-                    }
-                }
+                newPos = stepDownPos;
             }
         }
 
+        if (wasGrounded && Velocity.Y <= 0)
+        {
+            float downDistance = StepHeight + 0.1f;
+            Vector3 snapDownPos = CalculateSlideMove(newPos, -Vector3.UnitY * downDistance);
+            
+            if (snapDownPos.Y > newPos.Y - downDistance && snapDownPos.Y < newPos.Y)
+            {
+                newPos = snapDownPos;
+                snappedDown = true; 
+            }
+        }
+
+        Position = newPos;
         Hitbox.UpdatePosition(Position);
 
         Capsule groundCheck = new Capsule(
-            Position + Vector3.UnitY * (Hitbox.Radius - 0.15f),
+            Position + Vector3.UnitY * (Hitbox.Radius - 0.25f),
             Position + Vector3.UnitY * (Hitbox.Radius + 0.05f),
-            Hitbox.Radius,
-            Hitbox.Height
+            Hitbox.Radius, Hitbox.Height
         );
 
         bool onMapGround = mapModel != null && mapModel.IsCapsuleColliding(groundCheck);
-
-        if (onMapGround && velocity.Y <= 0f)
+        
+        if (snappedDown || (onMapGround && Velocity.Y <= 0.1f))
         {
-            velocity.Y = 0f;
+            Velocity.Y = 0f;
             isGrounded = true;
         }
         else
@@ -439,15 +372,40 @@ public class Player
         }
     }
 
-    private void PlayAnimation(string stateName)
+    private Vector3 CalculateSlideMove(Vector3 start, Vector3 move)
     {
-        if (animator == null) return;
+        Vector3 pos = start;
+        
+        if (move.Y != 0)
+        {
+            Vector3 targetY = pos + new Vector3(0, move.Y, 0);
+            if (!IsCollidingAt(targetY)) pos.Y = targetY.Y;
+            else if (move.Y > 0) Velocity.Y = 0; 
+        }
+        
+        if (move.X != 0)
+        {
+            Vector3 targetX = pos + new Vector3(move.X, 0, 0);
+            if (!IsCollidingAt(targetX)) pos.X = targetX.X;
+        }
+        
+        if (move.Z != 0)
+        {
+            Vector3 targetZ = pos + new Vector3(0, 0, move.Z);
+            if (!IsCollidingAt(targetZ)) pos.Z = targetZ.Z;
+        }
+        
+        return pos;
+    }
 
-        string? resolvedName = ResolveAnimationName(stateName);
-        if (resolvedName == null || currentAnimationState == resolvedName) return;
-
-        currentAnimationState = resolvedName;
-        animator.PlayAnimation(resolvedName, "base");
+    private bool IsCollidingAt(Vector3 testPos)
+    {
+        Capsule testHitbox = new Capsule(
+            testPos + Vector3.UnitY * Hitbox.Radius,
+            testPos + Vector3.UnitY * (Hitbox.Height - Hitbox.Radius),
+            Hitbox.Radius, Hitbox.Height
+        );
+        return mapModel != null && mapModel.IsCapsuleColliding(testHitbox);
     }
 
     public void Draw(Shader shader)
@@ -455,7 +413,11 @@ public class Player
         Matrix4 modelMatrix = Matrix4.CreateScale(Scale) *
                               Matrix4.CreateRotationY(MathHelper.DegreesToRadians(Yaw + 90.0f)) *
                               Matrix4.CreateTranslation(Position);
+        
         shader.SetMatrix4("model", modelMatrix);
         playerModel.Draw(shader, animator?.BoneTransforms);
+
+        if (CurrentWeapon != null && animator != null)
+            CurrentWeapon.Draw(shader, modelMatrix, animator, GunRotation, GunScale, GunOffset);
     }
 }
