@@ -26,7 +26,6 @@ public class Skybox
             
             vec4 pos = projection * rotView * vec4(aPos, 1.0);
             
-            // ensuring the skybox always renders behind everything else.
             gl_Position = pos.xyww; 
         }";
 

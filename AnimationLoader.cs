@@ -53,14 +53,10 @@ public static class AnimationLoader
                 return animations;
             }
 
-            Console.WriteLine($"[AnimationLoader] Loading animations from: {filePath}");
             for (int i = 0; i < scene.AnimationCount; i++)
             {
                 var anim = scene.Animations[i];
                 animations.Add(anim);
-                Console.WriteLine($"  ✓ Loaded: {anim.Name}");
-                Console.WriteLine($"    Duration: {anim.DurationInTicks} ticks @ {anim.TicksPerSecond} tps");
-                Console.WriteLine($"    Channels: {anim.NodeAnimationChannels.Count}");
             }
         }
         catch (Exception ex)

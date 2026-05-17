@@ -13,8 +13,11 @@ public class Game : GameWindow
     private Shader debugShader;
     private Shader hudShader;
     private Model mapModel;
+    public static float MaxMapHeight { get; private set; }
     private Player player;
+    private Player enemy;
     private Skybox skybox;
+    private List<(Vector3, Vector3, Vector3)> collisionTriangles;
     private int debugCapsuleVAO, debugCapsuleVBO;
     private int debugCapsuleVertexCount;
     private int debugMapVAO, debugMapVBO;
@@ -177,7 +180,6 @@ public class Game : GameWindow
             }";
 
         debugShader = new Shader(debugVertexShader, debugFragmentShader);
-
         hudShader = new Shader(hudVertexShaderSource, hudFragmentShaderSource);
 
         hudVAO = GL.GenVertexArray();
@@ -192,11 +194,17 @@ public class Game : GameWindow
         GenerateCapsuleMesh();
 
         mapModel = new Model("assets/de_dust_2/de_dust_2.obj");
+        MaxMapHeight = 3.6f;
+        collisionTriangles = mapModel.GetCollisionTriangles();
         GenerateMapCollisionMesh();
-
+        
         skybox = new Skybox("assets/skyboxes/desert.png");
 
         player = new Player(new Vector3(20f, 2f, -43f), "assets/characters/t/model.fbx", mapModel);
+        player.EquipWeapon("assets/weapons/m4a4.glb", "mixamorig:RightHand", "v_weapon_m4a1_trigger_1", new Vector3(-42.1f, 308.9f, -14.7f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
+        
+        enemy = new Player(new Vector3(15f, 2f, -38f), "assets/characters/t/model.fbx", mapModel);
+        enemy.EquipWeapon("assets/weapons/ak47.glb", "mixamorig:RightHand", "v_weapon_ak47_trigger_1", new Vector3(-42.1f, 308.9f, -14.7f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
 
         camera.Distance = 8.0f;
         CursorState = CursorState.Grabbed;
@@ -284,12 +292,12 @@ public class Game : GameWindow
         GL.EnableVertexAttribArray(0);
         GL.BindVertexArray(0);
     }
+
     private void GenerateMapCollisionMesh()
     {
-        var triangles = mapModel.GetCollisionTriangles();
         var vertices = new List<float>();
 
-        foreach (var (v0, v1, v2) in triangles)
+        foreach (var (v0, v1, v2) in collisionTriangles)
         {
             vertices.Add(v0.X); vertices.Add(v0.Y); vertices.Add(v0.Z);
             vertices.Add(v1.X); vertices.Add(v1.Y); vertices.Add(v1.Z);
@@ -310,16 +318,16 @@ public class Game : GameWindow
         GL.BindVertexArray(0);
     }
 
-    private void DrawCapsuleHitbox()
+    private void DrawCapsuleHitbox(Player p, Vector4 color)
     {
-        float debugScaleY = player.Hitbox.Height / Player.StandingHeight;
-        Matrix4 debugModel = Matrix4.CreateScale(1.0f, debugScaleY, 1.0f) * Matrix4.CreateTranslation(player.Position);
+        float debugScaleY = p.Hitbox.Height / Player.StandingHeight;
+        Matrix4 debugModel = Matrix4.CreateScale(1.0f, debugScaleY, 1.0f) * Matrix4.CreateTranslation(p.Position);
 
         debugShader.Use();
         debugShader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
-        debugShader.SetMatrix4("view", camera.GetViewMatrix(player.Position));
+        debugShader.SetMatrix4("view", camera.GetViewMatrix(player.CameraTarget, collisionTriangles));
         debugShader.SetMatrix4("model", debugModel);
-        debugShader.SetVector4("debugColor", new Vector4(0.0f, 1.0f, 0.0f, 1.0f));
+        debugShader.SetVector4("debugColor", color);
 
         GL.Disable(EnableCap.CullFace);
         GL.BindVertexArray(debugCapsuleVAO);
@@ -332,9 +340,9 @@ public class Game : GameWindow
     {
         debugShader.Use();
         debugShader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
-        debugShader.SetMatrix4("view", camera.GetViewMatrix(player.Position));
+        debugShader.SetMatrix4("view", camera.GetViewMatrix(player.CameraTarget, collisionTriangles));
         debugShader.SetMatrix4("model", Matrix4.Identity);
-        debugShader.SetVector4("debugColor", new Vector4(1.0f, 0.4f, 0.0f, 1.0f));
+        debugShader.SetVector4("debugColor", new Vector4(1.0f, 0.4f, 0.0f, 1.0f)); 
 
         GL.Disable(EnableCap.CullFace);
         GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Line);
@@ -415,9 +423,42 @@ public class Game : GameWindow
         var mouse = MouseState;
         camera.ProcessMouseMovement(mouse.Delta.X, mouse.Delta.Y);
         player.Update(input, camera.Yaw, (float)e.Time);
+        
+        enemy.Update(null, 0, (float)e.Time); 
 
-        if (input.IsKeyDown(Keys.O)) camera.Distance = Math.Max(1.0f, camera.Distance - 50.0f * (float)e.Time);
-        if (input.IsKeyDown(Keys.P)) camera.Distance += 50.0f * (float)e.Time;
+        Vector3 diff = player.Position - enemy.Position;
+        diff.Y = 0; 
+        float dist = diff.Length;
+        float minDist = Player.PlayerRadius * 2;
+        if (dist < minDist && dist > 0)
+        {
+            Vector3 push = diff.Normalized() * (minDist - dist);
+            player.Position += push;
+            player.Hitbox.UpdatePosition(player.Position);
+        }
+
+        if (input.IsKeyDown(Keys.I)) enemy.GunRotation.X += 50f * (float)e.Time;
+        if (input.IsKeyDown(Keys.K)) enemy.GunRotation.X -= 50f * (float)e.Time;
+        if (input.IsKeyDown(Keys.J)) enemy.GunRotation.Y += 50f * (float)e.Time;
+        if (input.IsKeyDown(Keys.L)) enemy.GunRotation.Y -= 50f * (float)e.Time;
+        if (input.IsKeyDown(Keys.U)) enemy.GunRotation.Z += 50f * (float)e.Time;
+        if (input.IsKeyDown(Keys.O)) enemy.GunRotation.Z -= 50f * (float)e.Time;
+        
+        if (input.IsKeyDown(Keys.Up)) enemy.GunScale += 0.5f * (float)e.Time;
+        if (input.IsKeyDown(Keys.Down)) enemy.GunScale -= 0.5f * (float)e.Time;
+        if (enemy.GunScale < 0.01f) enemy.GunScale = 0.01f;
+
+        if (input.IsKeyDown(Keys.F)) enemy.GunOffset.X -= 0.5f * (float)e.Time;
+        if (input.IsKeyDown(Keys.H)) enemy.GunOffset.X += 0.5f * (float)e.Time;
+        if (input.IsKeyDown(Keys.T)) enemy.GunOffset.Y += 0.5f * (float)e.Time;
+        if (input.IsKeyDown(Keys.G)) enemy.GunOffset.Y -= 0.5f * (float)e.Time;
+        if (input.IsKeyDown(Keys.Y)) enemy.GunOffset.Z += 0.5f * (float)e.Time;
+        if (input.IsKeyDown(Keys.R)) enemy.GunOffset.Z -= 0.5f * (float)e.Time;
+
+        if (input.IsKeyPressed(Keys.Enter)) 
+        {
+            Console.WriteLine($"ENEMY AK Rotation: new Vector3({enemy.GunRotation.X:F1}f, {enemy.GunRotation.Y:F1}f, {enemy.GunRotation.Z:F1}f); Scale: {enemy.GunScale:F2}f; Offset: new Vector3({enemy.GunOffset.X:F3}f, {enemy.GunOffset.Y:F3}f, {enemy.GunOffset.Z:F3}f);");
+        }
     }
 
     protected override void OnRenderFrame(FrameEventArgs e)
@@ -425,20 +466,22 @@ public class Game : GameWindow
         base.OnRenderFrame(e);
         GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
-        skybox.Draw(camera.GetViewMatrix(player.CameraTarget), camera.GetProjectionMatrix(Size.X / (float)Size.Y));
+        skybox.Draw(camera.GetViewMatrix(player.CameraTarget, collisionTriangles), camera.GetProjectionMatrix(Size.X / (float)Size.Y));
 
         shader.Use();
-        shader.SetMatrix4("view", camera.GetViewMatrix(player.CameraTarget));
+        shader.SetMatrix4("view", camera.GetViewMatrix(player.CameraTarget, collisionTriangles));
         shader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
         shader.SetMatrix4("model", Matrix4.Identity);
         mapModel.Draw(shader);
 
         player.Draw(shader);
+        enemy.Draw(shader);
 
         if (showDebugHitboxes)
         {
             DrawMapCollision();
-            DrawCapsuleHitbox();
+            DrawCapsuleHitbox(player, new Vector4(0.0f, 1.0f, 0.0f, 1.0f));
+            DrawCapsuleHitbox(enemy, new Vector4(1.0f, 0.0f, 0.0f, 1.0f));
         }
 
         DrawCoordinatesOverlay();

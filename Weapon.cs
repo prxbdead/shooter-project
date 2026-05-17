@@ -1,4 +1,5 @@
 using System;
+using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
 
 public class Weapon
@@ -35,6 +36,9 @@ public class Weapon
             Matrix4 gunMatrix = triggerInverseTransform * scaleMat * (rotX * rotY * rotZ) * offsetMat * handTransform * playerModelMatrix;
             
             shader.SetMatrix4("model", gunMatrix);
+            
+            shader.SetInt("hasSkinning", 0);
+            
             GunModel.Draw(shader);
         }
     }

@@ -48,9 +48,9 @@ public class Player
 
     public Vector3 CameraTarget { get; private set; }
 
-    public Vector3 GunRotation = new Vector3(-42.0f, 310.0f, -15.0f); 
+    public Vector3 GunRotation = new Vector3(-42.1f, 308.9f, -14.7f); 
     public float GunScale = 1.10f;
-    public Vector3 GunOffset = new Vector3(0.000f, 0.070f, 0.000f); 
+    public Vector3 GunOffset = new Vector3(0.031f, 0.134f, -0.020f);
 
     public Player(Vector3 spawnPosition, string modelPath, Model mapCollisionModel)
     {
@@ -67,11 +67,16 @@ public class Player
         }
 
         if (playerModel.Height > 0) Scale = StandingHeight / playerModel.Height;
+    }
 
-        const string gunPath = "assets/weapons/m4a4.glb";
-        if (System.IO.File.Exists(gunPath))
+    public void EquipWeapon(string weaponPath, string rightHandBone, string triggerJoint, Vector3 rotation, float scale, Vector3 offset)
+    {
+        if (System.IO.File.Exists(weaponPath))
         {
-            CurrentWeapon = new Weapon(gunPath, "mixamorig:RightHand", "v_weapon_m4a1_trigger_1");
+            CurrentWeapon = new Weapon(weaponPath, rightHandBone, triggerJoint);
+            GunRotation = rotation;
+            GunScale = scale;
+            GunOffset = offset;
         }
     }
 
@@ -220,11 +225,13 @@ public class Player
         Velocity += wishDir * accelSpeed;
     }
 
-    public void Update(KeyboardState input, float cameraYaw, float deltaTime)
+    public void Update(KeyboardState? input, float cameraYaw, float deltaTime)
     {
         if (animator != null) animator.Update(deltaTime);
 
-        if (input.IsKeyDown(Keys.LeftControl))
+        bool IsKeyDown(Keys key) => input != null && input.IsKeyDown(key);
+
+        if (IsKeyDown(Keys.LeftControl))
         {
             isCrouching = true;
             Hitbox.Height = CrouchHeight;
@@ -247,17 +254,17 @@ public class Player
 
         float targetSpeed = MaxRunSpeed;
         if (isCrouching) targetSpeed = MaxCrouchSpeed;
-        else if (input.IsKeyDown(Keys.LeftShift)) targetSpeed = MaxWalkSpeed;
+        else if (IsKeyDown(Keys.LeftShift)) targetSpeed = MaxWalkSpeed;
 
         Vector3 forward = new Vector3((float)Math.Cos(MathHelper.DegreesToRadians(cameraYaw)), 0, (float)Math.Sin(MathHelper.DegreesToRadians(cameraYaw))).Normalized();
         Vector3 right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
         Yaw = MathHelper.RadiansToDegrees((float)Math.Atan2(-forward.Z, forward.X));
 
         Vector3 wishDir = Vector3.Zero;
-        if (input.IsKeyDown(Keys.W)) wishDir += forward;
-        if (input.IsKeyDown(Keys.S)) wishDir -= forward;
-        if (input.IsKeyDown(Keys.A)) wishDir -= right;
-        if (input.IsKeyDown(Keys.D)) wishDir += right;
+        if (IsKeyDown(Keys.W)) wishDir += forward;
+        if (IsKeyDown(Keys.S)) wishDir -= forward;
+        if (IsKeyDown(Keys.A)) wishDir -= right;
+        if (IsKeyDown(Keys.D)) wishDir += right;
         if (wishDir != Vector3.Zero) wishDir.Normalize();
 
         if (isGrounded)
@@ -265,7 +272,7 @@ public class Player
             ApplyFriction(deltaTime);
             PM_Accelerate(wishDir, targetSpeed, GroundAccel, deltaTime);
 
-            if (input.IsKeyDown(Keys.Space))
+            if (IsKeyDown(Keys.Space))
             {
                 Velocity.Y = JumpVelocity;
                 isGrounded = false;
@@ -326,6 +333,13 @@ public class Player
         }
 
         Position = newPos;
+
+        if (Position.Y > Game.MaxMapHeight)
+        {
+            Position = new Vector3(Position.X, Game.MaxMapHeight, Position.Z);
+            if (Velocity.Y > 0) Velocity.Y = 0f;
+        }
+
         Hitbox.UpdatePosition(Position);
 
         Capsule groundCheck = new Capsule(
