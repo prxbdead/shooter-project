@@ -3,6 +3,8 @@ using OpenTK.Mathematics;
 
 public class Mesh
 {
+    public const int VertexStride = 16;
+
     private int vao, vbo, ebo;
     private int indexCount;
     public int TextureHandle { get; private set; }
@@ -29,13 +31,19 @@ public class Mesh
         GL.BufferData(BufferTarget.ElementArrayBuffer, indices.Length * sizeof(uint), indices, BufferUsageHint.StaticDraw);
 
         GL.EnableVertexAttribArray(0);
-        GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, 8 * sizeof(float), 0);
+        GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, VertexStride * sizeof(float), 0);
 
         GL.EnableVertexAttribArray(1);
-        GL.VertexAttribPointer(1, 3, VertexAttribPointerType.Float, false, 8 * sizeof(float), 3 * sizeof(float));
+        GL.VertexAttribPointer(1, 3, VertexAttribPointerType.Float, false, VertexStride * sizeof(float), 3 * sizeof(float));
 
         GL.EnableVertexAttribArray(2);
-        GL.VertexAttribPointer(2, 2, VertexAttribPointerType.Float, false, 8 * sizeof(float), 6 * sizeof(float));
+        GL.VertexAttribPointer(2, 2, VertexAttribPointerType.Float, false, VertexStride * sizeof(float), 6 * sizeof(float));
+
+        GL.EnableVertexAttribArray(3);
+        GL.VertexAttribPointer(3, 4, VertexAttribPointerType.Float, false, VertexStride * sizeof(float), 8 * sizeof(float));
+
+        GL.EnableVertexAttribArray(4);
+        GL.VertexAttribPointer(4, 4, VertexAttribPointerType.Float, false, VertexStride * sizeof(float), 12 * sizeof(float));
 
         GL.BindVertexArray(0);
     }
@@ -53,7 +61,7 @@ public class Mesh
         {
             shader.SetInt("hasTexture", 0);
         }
-        
+
         GL.BindVertexArray(vao);
         GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0);
         GL.BindVertexArray(0);
@@ -78,8 +86,7 @@ public class Mesh
 
     private Vector3 ExtractVertex(uint index)
     {
-        int vertexStride = 8;
-        int vertexIndex = (int)index * vertexStride;
+        int vertexIndex = (int)index * VertexStride;
         return new Vector3(vertices[vertexIndex], vertices[vertexIndex + 1], vertices[vertexIndex + 2]);
     }
 

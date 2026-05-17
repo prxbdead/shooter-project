@@ -3,23 +3,23 @@ using OpenTK.Mathematics;
 
 public class Capsule
 {
-    public Vector3 Start { get; set; }  // Bottom of capsule
-    public Vector3 End { get; set; }    // Top of capsule
+    public Vector3 Start { get; set; }
+    public Vector3 End { get; set; }
     public float Radius { get; set; }
+    public float Height { get; set; }
 
-    public Capsule(Vector3 start, Vector3 end, float radius)
+    public Capsule(Vector3 start, Vector3 end, float radius, float height)
     {
         Start = start;
         End = end;
         Radius = radius;
+        Height = height;
     }
 
     public void UpdatePosition(Vector3 playerPosition)
     {
-        // Capsule centered on player, height of 1.8 units
-        float capsuleHeight = 1.8f;
         Start = playerPosition + Vector3.UnitY * Radius;
-        End = playerPosition + Vector3.UnitY * (capsuleHeight - Radius);
+        End = playerPosition + Vector3.UnitY * (Height - Radius);
     }
 
     public bool CheckCollision(Vector3 triangleV0, Vector3 triangleV1, Vector3 triangleV2)

@@ -31,7 +31,8 @@ public class Shader : IDisposable
     public void Use() => GL.UseProgram(Handle);
     public void SetInt(string name, int data) => GL.Uniform1(GL.GetUniformLocation(Handle, name), data);
     public void SetMatrix4(string name, Matrix4 data) => GL.UniformMatrix4(GL.GetUniformLocation(Handle, name), false, ref data);
-    // FIX: Added missing SetVector4 needed for the debugColor uniform in the debug shader
+    public void SetFloat(string name, float data) => GL.Uniform1(GL.GetUniformLocation(Handle, name), data);
+    public void SetVector2(string name, Vector2 data) => GL.Uniform2(GL.GetUniformLocation(Handle, name), data);
     public void SetVector4(string name, Vector4 data) => GL.Uniform4(GL.GetUniformLocation(Handle, name), data);
 
     private void CheckShaderCompile(int shader)

@@ -11,32 +11,79 @@ public class Game : GameWindow
     private Camera camera;
     private Shader shader;
     private Shader debugShader;
+    private Shader hudShader;
     private Model mapModel;
     private Player player;
     private int debugCapsuleVAO, debugCapsuleVBO;
     private int debugCapsuleVertexCount;
     private int debugMapVAO, debugMapVBO;
     private int debugMapVertexCount;
+    private int hudVAO, hudVBO;
+    private int hudVertexCount;
+
+    private const float HudCellSize = 4.0f;
+    private const float HudCellGap = 1.0f;
+    private const float HudStartX = 16.0f;
+    private const float HudStartY = 16.0f;
 
     private bool showDebugHitboxes = false;
     private bool f1WasDown = false;
+
+    private static readonly Dictionary<char, string[]> HudFont = new()
+    {
+        [' '] = new[] { "     ", "     ", "     ", "     ", "     ", "     ", "     " },
+        ['0'] = new[] { " ### ", "#   #", "#  ##", "# # #", "##  #", "#   #", " ### " },
+        ['1'] = new[] { "  #  ", " ##  ", "  #  ", "  #  ", "  #  ", "  #  ", " ### " },
+        ['2'] = new[] { " ### ", "#   #", "    #", "  ## ", " #   ", "#    ", "#####" },
+        ['3'] = new[] { " ### ", "#   #", "    #", " ### ", "    #", "#   #", " ### " },
+        ['4'] = new[] { "   # ", "  ## ", " # # ", "#  # ", "#####", "   # ", "   # " },
+        ['5'] = new[] { "#####", "#    ", "#### ", "    #", "    #", "#   #", " ### " },
+        ['6'] = new[] { " ### ", "#    ", "#### ", "#   #", "#   #", "#   #", " ### " },
+        ['7'] = new[] { "#####", "    #", "   # ", "  #  ", " #   ", " #   ", " #   " },
+        ['8'] = new[] { " ### ", "#   #", "#   #", " ### ", "#   #", "#   #", " ### " },
+        ['9'] = new[] { " ### ", "#   #", "#   #", " ####", "    #", "    #", " ### " },
+        ['X'] = new[] { "#   #", " # # ", "  #  ", "  #  ", "  #  ", " # # ", "#   #" },
+        ['Y'] = new[] { "#   #", " # # ", "  #  ", "  #  ", "  #  ", "  #  ", "  #  " },
+        ['Z'] = new[] { "#####", "    #", "   # ", "  #  ", " #   ", "#    ", "#####" },
+        [':'] = new[] { "     ", "  #  ", "     ", "     ", "     ", "  #  ", "     " },
+        ['.'] = new[] { "     ", "     ", "     ", "     ", "     ", "  ## ", "  ## " },
+        ['-'] = new[] { "     ", "     ", "     ", " ### ", "     ", "     ", "     " }
+    };
 
     private readonly string vertexShaderSource = @"
         #version 330 core
         layout (location = 0) in vec3 aPos;
         layout (location = 1) in vec3 aNormal;
         layout (location = 2) in vec2 aTexCoords;
+        layout (location = 3) in vec4 aBoneIds;
+        layout (location = 4) in vec4 aBoneWeights;
         
         uniform mat4 model;
         uniform mat4 view;
         uniform mat4 projection;
+        uniform mat4 bones[100];
+        uniform int hasSkinning;
         
         out vec3 Normal;
         out vec2 TexCoords;
 
         void main() {
-            gl_Position = projection * view * model * vec4(aPos, 1.0);
-            Normal = mat3(transpose(inverse(model))) * aNormal;
+            vec4 skinnedPosition = vec4(aPos, 1.0);
+            vec3 skinnedNormal = aNormal;
+
+            if (hasSkinning == 1) {
+                mat4 skinMatrix =
+                    aBoneWeights.x * bones[int(aBoneIds.x)] +
+                    aBoneWeights.y * bones[int(aBoneIds.y)] +
+                    aBoneWeights.z * bones[int(aBoneIds.z)] +
+                    aBoneWeights.w * bones[int(aBoneIds.w)];
+
+                skinnedPosition = skinMatrix * vec4(aPos, 1.0);
+                skinnedNormal = mat3(skinMatrix) * aNormal;
+            }
+
+            gl_Position = projection * view * model * skinnedPosition;
+            Normal = mat3(transpose(inverse(model))) * skinnedNormal;
             TexCoords = aTexCoords;
         }";
 
@@ -61,6 +108,33 @@ public class Game : GameWindow
             float diff = max(dot(normalize(Normal), lightDir), 0.4);
             
             FragColor = vec4(texColor.rgb * diff, texColor.a);
+        }";
+
+    private readonly string hudVertexShaderSource = @"
+        #version 330 core
+        layout (location = 0) in vec2 aPos;
+
+        uniform vec2 screenSize;
+        uniform float pointSize;
+
+        void main() {
+            vec2 ndc = vec2(
+                (aPos.x / screenSize.x) * 2.0 - 1.0,
+                1.0 - (aPos.y / screenSize.y) * 2.0
+            );
+
+            gl_Position = vec4(ndc, 0.0, 1.0);
+            gl_PointSize = pointSize;
+        }";
+
+    private readonly string hudFragmentShaderSource = @"
+        #version 330 core
+        out vec4 FragColor;
+
+        uniform vec4 hudColor;
+
+        void main() {
+            FragColor = hudColor;
         }";
 
     public Game(GameWindowSettings gameWindowSettings, NativeWindowSettings nativeWindowSettings)
@@ -103,12 +177,23 @@ public class Game : GameWindow
 
         debugShader = new Shader(debugVertexShader, debugFragmentShader);
 
+        hudShader = new Shader(hudVertexShaderSource, hudFragmentShaderSource);
+
+        hudVAO = GL.GenVertexArray();
+        hudVBO = GL.GenBuffer();
+        GL.BindVertexArray(hudVAO);
+        GL.BindBuffer(BufferTarget.ArrayBuffer, hudVBO);
+        GL.BufferData(BufferTarget.ArrayBuffer, 0, IntPtr.Zero, BufferUsageHint.StreamDraw);
+        GL.VertexAttribPointer(0, 2, VertexAttribPointerType.Float, false, 2 * sizeof(float), 0);
+        GL.EnableVertexAttribArray(0);
+        GL.BindVertexArray(0);
+
         GenerateCapsuleMesh();
 
         mapModel = new Model("assets/de_dust_2/de_dust_2.obj");
         GenerateMapCollisionMesh();
 
-        player = new Player(new Vector3(4f, 2f, 0f), "assets/t/t.obj", mapModel);
+        player = new Player(new Vector3(20f, 2f, -43f), "assets/ct/ct.glb", mapModel);
 
         camera.Distance = 8.0f;
         CursorState = CursorState.Grabbed;
@@ -116,89 +201,71 @@ public class Game : GameWindow
 
     private void GenerateCapsuleMesh()
     {
-        // FIX: rewritten as a proper capsule wireframe using GL_LINES.
-        // The old mesh was two LineLoop circles with no hemisphere arcs, making it
-        // look like a flat-topped cylinder. This version adds:
-        //   • a horizontal ring at the base and top of the cylinder section
-        //   • 4 vertical struts connecting them
-        //   • 4 quarter-circle arcs for the top hemisphere (in XY and ZY planes)
-        //   • 4 quarter-circle arcs for the bottom hemisphere
-
         var verts = new List<float>();
 
-        const int hSegs  = 16; // segments per horizontal ring
-        const int vSegs  = 8;  // segments per hemisphere arc
-        const float R    = 0.4f;
-        float capBot     = R;          // y-centre of bottom hemisphere
-        float capTop     = 1.8f - R;  // y-centre of top hemisphere
+        const int hSegs = 16;
+        const int vSegs = 8;
+        float R = Player.PlayerRadius;
+        float capBot = R;
+        float capTop = Player.PlayerHeight - R;
 
-        // Emit one GL_LINES segment (two vertices)
         void Line(float x1, float y1, float z1, float x2, float y2, float z2)
         {
             verts.Add(x1); verts.Add(y1); verts.Add(z1);
             verts.Add(x2); verts.Add(y2); verts.Add(z2);
         }
 
-        // Horizontal ring at capBot (bottom of cylinder)
         for (int i = 0; i < hSegs; i++)
         {
-            float a1 = MathF.PI * 2 * i       / hSegs;
+            float a1 = MathF.PI * 2 * i / hSegs;
             float a2 = MathF.PI * 2 * (i + 1) / hSegs;
-            Line(MathF.Cos(a1)*R, capBot, MathF.Sin(a1)*R,
-                 MathF.Cos(a2)*R, capBot, MathF.Sin(a2)*R);
+            Line(MathF.Cos(a1) * R, capBot, MathF.Sin(a1) * R,
+                 MathF.Cos(a2) * R, capBot, MathF.Sin(a2) * R);
         }
 
-        // Horizontal ring at capTop (top of cylinder)
         for (int i = 0; i < hSegs; i++)
         {
-            float a1 = MathF.PI * 2 * i       / hSegs;
+            float a1 = MathF.PI * 2 * i / hSegs;
             float a2 = MathF.PI * 2 * (i + 1) / hSegs;
-            Line(MathF.Cos(a1)*R, capTop, MathF.Sin(a1)*R,
-                 MathF.Cos(a2)*R, capTop, MathF.Sin(a2)*R);
+            Line(MathF.Cos(a1) * R, capTop, MathF.Sin(a1) * R,
+                 MathF.Cos(a2) * R, capTop, MathF.Sin(a2) * R);
         }
 
-        // 4 vertical struts at cardinal positions
         for (int i = 0; i < 4; i++)
         {
             float a = MathF.PI / 2 * i;
-            Line(MathF.Cos(a)*R, capBot, MathF.Sin(a)*R,
-                 MathF.Cos(a)*R, capTop, MathF.Sin(a)*R);
+            Line(MathF.Cos(a) * R, capBot, MathF.Sin(a) * R,
+                 MathF.Cos(a) * R, capTop, MathF.Sin(a) * R);
         }
 
-        // Top hemisphere — 4 quarter-circle arcs (2 planes × 2 sides each)
         for (int i = 0; i < vSegs; i++)
         {
-            float t1 = MathF.PI / 2 * i       / vSegs; // 0 → π/2
+            float t1 = MathF.PI / 2 * i / vSegs;
             float t2 = MathF.PI / 2 * (i + 1) / vSegs;
 
-            // XY plane (z = 0), +X side
-            Line( MathF.Cos(t1)*R, capTop + MathF.Sin(t1)*R, 0,
-                  MathF.Cos(t2)*R, capTop + MathF.Sin(t2)*R, 0);
-            // XY plane, −X side
-            Line(-MathF.Cos(t1)*R, capTop + MathF.Sin(t1)*R, 0,
-                 -MathF.Cos(t2)*R, capTop + MathF.Sin(t2)*R, 0);
-            // ZY plane (x = 0), +Z side
-            Line(0, capTop + MathF.Sin(t1)*R,  MathF.Cos(t1)*R,
-                 0, capTop + MathF.Sin(t2)*R,  MathF.Cos(t2)*R);
-            // ZY plane, −Z side
-            Line(0, capTop + MathF.Sin(t1)*R, -MathF.Cos(t1)*R,
-                 0, capTop + MathF.Sin(t2)*R, -MathF.Cos(t2)*R);
+            Line(MathF.Cos(t1) * R, capTop + MathF.Sin(t1) * R, 0,
+                  MathF.Cos(t2) * R, capTop + MathF.Sin(t2) * R, 0);
+            Line(-MathF.Cos(t1) * R, capTop + MathF.Sin(t1) * R, 0,
+                 -MathF.Cos(t2) * R, capTop + MathF.Sin(t2) * R, 0);
+            Line(0, capTop + MathF.Sin(t1) * R, MathF.Cos(t1) * R,
+                 0, capTop + MathF.Sin(t2) * R, MathF.Cos(t2) * R);
+            Line(0, capTop + MathF.Sin(t1) * R, -MathF.Cos(t1) * R,
+                 0, capTop + MathF.Sin(t2) * R, -MathF.Cos(t2) * R);
         }
 
-        // Bottom hemisphere — same but arcs curve downward
         for (int i = 0; i < vSegs; i++)
         {
-            float t1 = MathF.PI / 2 * i       / vSegs;
+            float t1 = MathF.PI / 2 * i / vSegs;
             float t2 = MathF.PI / 2 * (i + 1) / vSegs;
 
-            Line( MathF.Cos(t1)*R, capBot - MathF.Sin(t1)*R, 0,
-                  MathF.Cos(t2)*R, capBot - MathF.Sin(t2)*R, 0);
-            Line(-MathF.Cos(t1)*R, capBot - MathF.Sin(t1)*R, 0,
-                 -MathF.Cos(t2)*R, capBot - MathF.Sin(t2)*R, 0);
-            Line(0, capBot - MathF.Sin(t1)*R,  MathF.Cos(t1)*R,
-                 0, capBot - MathF.Sin(t2)*R,  MathF.Cos(t2)*R);
-            Line(0, capBot - MathF.Sin(t1)*R, -MathF.Cos(t1)*R,
-                 0, capBot - MathF.Sin(t2)*R, -MathF.Cos(t2)*R);
+            Line(MathF.Cos(t1) * R, capBot - MathF.Sin(t1) * R, 0,
+                  MathF.Cos(t2) * R, capBot - MathF.Sin(t2) * R, 0);
+            Line(-MathF.Cos(t1) * R, capBot - MathF.Sin(t1) * R, 0,
+                 -MathF.Cos(t2) * R, capBot - MathF.Sin(t2) * R, 0);
+            Line(0, capBot - MathF.Sin(t1) * R, MathF.Cos(t1) * R,
+                 0, capBot - MathF.Sin(t2) * R, MathF.Cos(t2) * R);
+            Line(0, capBot - MathF.Sin(t1) * R, -MathF.Cos(t1) * R,
+                 0, capBot - MathF.Sin(t2) * R, -MathF.Cos(t2) * R);
         }
 
         debugCapsuleVertexCount = verts.Count / 3;
@@ -214,11 +281,10 @@ public class Game : GameWindow
         GL.EnableVertexAttribArray(0);
         GL.BindVertexArray(0);
     }
-
     private void GenerateMapCollisionMesh()
     {
         var triangles = mapModel.GetCollisionTriangles();
-        var vertices  = new List<float>();
+        var vertices = new List<float>();
 
         foreach (var (v0, v1, v2) in triangles)
         {
@@ -245,15 +311,12 @@ public class Game : GameWindow
     {
         debugShader.Use();
         debugShader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
-        debugShader.SetMatrix4("view",       camera.GetViewMatrix(player.Position));
-        debugShader.SetMatrix4("model",      Matrix4.CreateTranslation(player.Position));
+        debugShader.SetMatrix4("view", camera.GetViewMatrix(player.Position));
+        debugShader.SetMatrix4("model", Matrix4.CreateTranslation(player.Position));
         debugShader.SetVector4("debugColor", new Vector4(0.0f, 1.0f, 0.0f, 1.0f)); // green
 
         GL.Disable(EnableCap.CullFace);
         GL.BindVertexArray(debugCapsuleVAO);
-        // FIX: use GL_LINES — each pair of vertices is one segment, which works
-        // correctly with the hemisphere arcs. LineLoop was closing each arc into
-        // a polygon instead of drawing open curves.
         GL.DrawArrays(PrimitiveType.Lines, 0, debugCapsuleVertexCount);
         GL.BindVertexArray(0);
         GL.Enable(EnableCap.CullFace);
@@ -263,8 +326,8 @@ public class Game : GameWindow
     {
         debugShader.Use();
         debugShader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
-        debugShader.SetMatrix4("view",       camera.GetViewMatrix(player.Position));
-        debugShader.SetMatrix4("model",      Matrix4.Identity);
+        debugShader.SetMatrix4("view", camera.GetViewMatrix(player.Position));
+        debugShader.SetMatrix4("model", Matrix4.Identity);
         debugShader.SetVector4("debugColor", new Vector4(1.0f, 0.4f, 0.0f, 1.0f)); // orange
 
         GL.Disable(EnableCap.CullFace);
@@ -274,6 +337,61 @@ public class Game : GameWindow
         GL.BindVertexArray(0);
         GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Fill);
         GL.Enable(EnableCap.CullFace);
+    }
+
+    private void DrawCoordinatesOverlay()
+    {
+        string text = $"X:{player.Position.X:0.0} Y:{player.Position.Y:0.0} Z:{player.Position.Z:0.0}";
+        float[] hudVertices = BuildHudVertices(text, HudStartX, HudStartY + 40);
+
+        hudShader.Use();
+        hudShader.SetVector4("hudColor", new Vector4(1.0f, 1.0f, 1.0f, 1.0f));
+        hudShader.SetVector2("screenSize", new Vector2(Size.X, Size.Y));
+        hudShader.SetFloat("pointSize", HudCellSize);
+
+        GL.Disable(EnableCap.DepthTest);
+        GL.BindVertexArray(hudVAO);
+        GL.BindBuffer(BufferTarget.ArrayBuffer, hudVBO);
+        GL.BufferData(BufferTarget.ArrayBuffer, hudVertices.Length * sizeof(float), hudVertices, BufferUsageHint.StreamDraw);
+        GL.DrawArrays(PrimitiveType.Points, 0, hudVertexCount);
+        GL.BindVertexArray(0);
+        GL.Enable(EnableCap.DepthTest);
+    }
+
+    private float[] BuildHudVertices(string text, float startX, float startY)
+    {
+        var vertices = new List<float>();
+        float cursorX = startX;
+
+        foreach (char rawChar in text)
+        {
+            char character = char.IsLower(rawChar) ? char.ToUpperInvariant(rawChar) : rawChar;
+            if (!HudFont.TryGetValue(character, out string[]? glyph))
+            {
+                cursorX += 6.0f * (HudCellSize + HudCellGap);
+                continue;
+            }
+
+            for (int row = 0; row < glyph.Length; row++)
+            {
+                string line = glyph[row];
+                for (int col = 0; col < line.Length; col++)
+                {
+                    if (line[col] != '#')
+                        continue;
+
+                    float x = cursorX + col * (HudCellSize + HudCellGap);
+                    float y = startY + row * (HudCellSize + HudCellGap);
+                    vertices.Add(x);
+                    vertices.Add(y);
+                }
+            }
+
+            cursorX += glyph[0].Length * (HudCellSize + HudCellGap) + HudCellSize;
+        }
+
+        hudVertexCount = vertices.Count / 2;
+        return vertices.ToArray();
     }
 
     protected override void OnUpdateFrame(FrameEventArgs e)
@@ -302,9 +420,9 @@ public class Game : GameWindow
         GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
         shader.Use();
-        shader.SetMatrix4("view",       camera.GetViewMatrix(player.Position));
+        shader.SetMatrix4("view", camera.GetViewMatrix(player.Position));
         shader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
-        shader.SetMatrix4("model",      Matrix4.Identity);
+        shader.SetMatrix4("model", Matrix4.Identity);
         mapModel.Draw(shader);
 
         player.Draw(shader);
@@ -314,6 +432,8 @@ public class Game : GameWindow
             DrawMapCollision();
             DrawCapsuleHitbox();
         }
+
+        DrawCoordinatesOverlay();
 
         SwapBuffers();
     }

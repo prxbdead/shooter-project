@@ -23,7 +23,7 @@ public class Camera
         return Matrix4.LookAt(position, targetPosition + Vector3.UnitY * 1.5f, Vector3.UnitY);
     }
 
-    public Matrix4 GetProjectionMatrix(float aspectRatio) => 
+    public Matrix4 GetProjectionMatrix(float aspectRatio) =>
         Matrix4.CreatePerspectiveFieldOfView(MathHelper.DegreesToRadians(60.0f), aspectRatio, 0.1f, 90000.0f);
 
     public void ProcessMouseMovement(float xOffset, float yOffset)
