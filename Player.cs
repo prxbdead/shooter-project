@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 
@@ -21,6 +22,8 @@ public class Player
     public Vector3 Velocity;
     private bool isGrounded = false;
     private bool isCrouching = false;
+    public bool IsCrouching => isCrouching;
+
     private Model playerModel;
     private Model mapModel;
     private Animator? animator;
@@ -42,15 +45,15 @@ public class Player
     private const float JumpVelocity = 5.0f;    
 
     public Weapon? CurrentWeapon { get; private set; }
+    public Vector3 GunRotation { get; private set; }
+    public Vector3 GunCrouchRotation { get; private set; }
+    public float GunScale { get; private set; }
+    public Vector3 GunOffset { get; private set; }
 
     private string currentBaseAnimation = string.Empty;
     private string currentLegAnimation = "idle";
 
     public Vector3 CameraTarget { get; private set; }
-
-    public Vector3 GunRotation = new Vector3(-42.1f, 308.9f, -14.7f); 
-    public float GunScale = 1.10f;
-    public Vector3 GunOffset = new Vector3(0.031f, 0.134f, -0.020f);
 
     public Player(Vector3 spawnPosition, string modelPath, Model mapCollisionModel)
     {
@@ -69,12 +72,23 @@ public class Player
         if (playerModel.Height > 0) Scale = StandingHeight / playerModel.Height;
     }
 
-    public void EquipWeapon(string weaponPath, string rightHandBone, string triggerJoint, Vector3 rotation, float scale, Vector3 offset)
+    public void EquipWeapon(string weaponPath, string rightHandBone, string triggerJoint, Vector3 rotation, Vector3 crouchRotation, float scale, Vector3 offset)
     {
-        if (System.IO.File.Exists(weaponPath))
+        string resolvedPath = weaponPath;
+        
+        if (!File.Exists(resolvedPath))
         {
-            CurrentWeapon = new Weapon(weaponPath, rightHandBone, triggerJoint);
+            if (resolvedPath.Contains("ak47.glb")) 
+                resolvedPath = resolvedPath.Replace("ak47.glb", "ak-47.glb");
+            else if (resolvedPath.Contains("ak-47.glb"))
+                resolvedPath = resolvedPath.Replace("ak-47.glb", "ak47.glb");
+        }
+
+        if (File.Exists(resolvedPath))
+        {
+            CurrentWeapon = new Weapon(resolvedPath, rightHandBone, triggerJoint);
             GunRotation = rotation;
+            GunCrouchRotation = crouchRotation; 
             GunScale = scale;
             GunOffset = offset;
         }
@@ -407,6 +421,8 @@ public class Player
         playerModel.Draw(shader, animator?.BoneTransforms);
 
         if (CurrentWeapon != null && animator != null)
-            CurrentWeapon.Draw(shader, modelMatrix, animator, GunRotation, GunScale, GunOffset);
+        {
+            CurrentWeapon.Draw(shader, modelMatrix, animator, isCrouching ? GunCrouchRotation : GunRotation, GunScale, GunOffset);
+        }
     }
 }

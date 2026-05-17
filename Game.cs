@@ -200,11 +200,11 @@ public class Game : GameWindow
         
         skybox = new Skybox("assets/skyboxes/desert.png");
 
-        player = new Player(new Vector3(20f, 2f, -43f), "assets/characters/t/model.fbx", mapModel);
-        player.EquipWeapon("assets/weapons/m4a4.glb", "mixamorig:RightHand", "v_weapon_m4a1_trigger_1", new Vector3(-42.1f, 308.9f, -14.7f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
+        player = new Player(new Vector3(20f, 2f, -43f), "assets/characters/ct/model.fbx", mapModel);
+        player.EquipWeapon("assets/weapons/m4a4.glb", "mixamorig:RightHand", "v_weapon_m4a1_trigger_1", new Vector3(-44.6f, 300.6f, -30.5f), new Vector3(-61.5f, 300.4f, -29.3f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
         
         enemy = new Player(new Vector3(15f, 2f, -38f), "assets/characters/t/model.fbx", mapModel);
-        enemy.EquipWeapon("assets/weapons/ak47.glb", "mixamorig:RightHand", "v_weapon_ak47_trigger_1", new Vector3(-42.1f, 308.9f, -14.7f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
+        enemy.EquipWeapon("assets/weapons/ak47.glb", "mixamorig:RightHand", "v_weapon_ak47_trigger_1", new Vector3(-42.1f, 308.9f, -14.7f), new Vector3(-61.5f, 300.4f, -29.3f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
 
         camera.Distance = 8.0f;
         CursorState = CursorState.Grabbed;
@@ -424,7 +424,7 @@ public class Game : GameWindow
         camera.ProcessMouseMovement(mouse.Delta.X, mouse.Delta.Y);
         player.Update(input, camera.Yaw, (float)e.Time);
         
-        enemy.Update(null, 0, (float)e.Time); 
+        enemy.Update(null, 0, (float)e.Time);
 
         Vector3 diff = player.Position - enemy.Position;
         diff.Y = 0; 
@@ -435,29 +435,6 @@ public class Game : GameWindow
             Vector3 push = diff.Normalized() * (minDist - dist);
             player.Position += push;
             player.Hitbox.UpdatePosition(player.Position);
-        }
-
-        if (input.IsKeyDown(Keys.I)) enemy.GunRotation.X += 50f * (float)e.Time;
-        if (input.IsKeyDown(Keys.K)) enemy.GunRotation.X -= 50f * (float)e.Time;
-        if (input.IsKeyDown(Keys.J)) enemy.GunRotation.Y += 50f * (float)e.Time;
-        if (input.IsKeyDown(Keys.L)) enemy.GunRotation.Y -= 50f * (float)e.Time;
-        if (input.IsKeyDown(Keys.U)) enemy.GunRotation.Z += 50f * (float)e.Time;
-        if (input.IsKeyDown(Keys.O)) enemy.GunRotation.Z -= 50f * (float)e.Time;
-        
-        if (input.IsKeyDown(Keys.Up)) enemy.GunScale += 0.5f * (float)e.Time;
-        if (input.IsKeyDown(Keys.Down)) enemy.GunScale -= 0.5f * (float)e.Time;
-        if (enemy.GunScale < 0.01f) enemy.GunScale = 0.01f;
-
-        if (input.IsKeyDown(Keys.F)) enemy.GunOffset.X -= 0.5f * (float)e.Time;
-        if (input.IsKeyDown(Keys.H)) enemy.GunOffset.X += 0.5f * (float)e.Time;
-        if (input.IsKeyDown(Keys.T)) enemy.GunOffset.Y += 0.5f * (float)e.Time;
-        if (input.IsKeyDown(Keys.G)) enemy.GunOffset.Y -= 0.5f * (float)e.Time;
-        if (input.IsKeyDown(Keys.Y)) enemy.GunOffset.Z += 0.5f * (float)e.Time;
-        if (input.IsKeyDown(Keys.R)) enemy.GunOffset.Z -= 0.5f * (float)e.Time;
-
-        if (input.IsKeyPressed(Keys.Enter)) 
-        {
-            Console.WriteLine($"ENEMY AK Rotation: new Vector3({enemy.GunRotation.X:F1}f, {enemy.GunRotation.Y:F1}f, {enemy.GunRotation.Z:F1}f); Scale: {enemy.GunScale:F2}f; Offset: new Vector3({enemy.GunOffset.X:F3}f, {enemy.GunOffset.Y:F3}f, {enemy.GunOffset.Z:F3}f);");
         }
     }
 
