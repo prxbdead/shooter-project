@@ -18,6 +18,13 @@ public class AnimationLayer
     public HashSet<string> AffectedBones { get; set; } = new HashSet<string>();
 }
 
+public class BoneChannels
+{
+    public NodeAnimationChannel? PositionChannel { get; set; }
+    public NodeAnimationChannel? RotationChannel { get; set; }
+    public NodeAnimationChannel? ScalingChannel { get; set; }
+}
+
 public class Animator
 {
     private List<Animation> animations = new List<Animation>();
@@ -25,7 +32,6 @@ public class Animator
     private List<AnimationLayer> animationLayers = new List<AnimationLayer>();
     private readonly Dictionary<string, BoneBinding> boneBindings;
     private readonly HashSet<string> skeletonBoneNames;
-    private readonly HashSet<int> loggedChannelMaps = new HashSet<int>();
     private readonly Node rootNode;
     private readonly Matrix4 globalInverseTransform;
 
@@ -97,229 +103,203 @@ public class Animator
     }
 
     public void Update(float deltaTime)
-{
-    // Filter out only active, playing layers
-    var activeLayers = animationLayers.Where(l => l.IsPlaying).ToList();
-
-    if (activeLayers.Count == 0)
     {
         for (int i = 0; i < BoneTransforms.Count; i++)
         {
             BoneTransforms[i] = Matrix4.Identity;
         }
-        return;
-    }
 
-    // Advance time and build channel maps for all active layers upfront
-    var layerChannelMaps = new List<Dictionary<string, NodeAnimationChannel>>();
-    foreach (var layer in activeLayers)
-    {
-        double ticksPerSecond = layer.Animation.TicksPerSecond > 0 ? layer.Animation.TicksPerSecond : 25.0;
-        layer.CurrentTime += deltaTime * layer.PlaybackSpeed;
+        var activeLayers = animationLayers.Where(l => l.IsPlaying).ToList();
+        if (activeLayers.Count == 0)
+            return;
 
-        float duration = (float)(layer.Animation.DurationInTicks / ticksPerSecond);
-        if (duration > 0f && layer.CurrentTime > duration)
+        var layerChannelMaps = new List<Dictionary<string, BoneChannels>>();
+        foreach (var layer in activeLayers)
         {
-            layer.CurrentTime %= duration;
+            double ticksPerSecond = layer.Animation.TicksPerSecond > 0 ? layer.Animation.TicksPerSecond : 25.0;
+            layer.CurrentTime += deltaTime * layer.PlaybackSpeed;
+
+            float duration = (float)(layer.Animation.DurationInTicks / ticksPerSecond);
+            if (duration > 0f && layer.CurrentTime > duration)
+            {
+                layer.CurrentTime %= duration;
+            }
+
+            layerChannelMaps.Add(BuildChannelMap(layer.Animation));
         }
 
-        layerChannelMaps.Add(BuildChannelMap(layer.Animation));
+        TraverseHierarchy(rootNode, Matrix4.Identity, activeLayers, layerChannelMaps);
     }
 
-    // Perform a single unified traversal of the skeletal hierarchy
-    TraverseHierarchy(rootNode, Matrix4.Identity, activeLayers, layerChannelMaps);
-    }
-
-    private Dictionary<string, NodeAnimationChannel> BuildChannelMap(Animation animation)
+    private Dictionary<string, BoneChannels> BuildChannelMap(Animation animation)
     {
-        var channelMap = new Dictionary<string, NodeAnimationChannel>();
-        int directCount = 0;
-        int explicitCount = 0;
-        int fuzzyCount = 0;
-
+        var channelMap = new Dictionary<string, BoneChannels>();
         foreach (var channel in animation.NodeAnimationChannels)
         {
+            string? targetBone = null;
             if (skeletonBoneNames.Contains(channel.NodeName))
             {
-                channelMap[channel.NodeName] = channel;
-                directCount++;
-                continue;
+                targetBone = channel.NodeName;
             }
-
-            string? mappedBone = BoneMapper.GetTargetBone(channel.NodeName);
-            if (!string.IsNullOrEmpty(mappedBone) && skeletonBoneNames.Contains(mappedBone))
+            else
             {
-                channelMap[mappedBone] = channel;
-                explicitCount++;
-                continue;
-            }
-
-            if (BoneMapper.TryFuzzyMapBone(channel.NodeName, skeletonBoneNames, out string fuzzyBone))
-            {
-                if (!channelMap.ContainsKey(fuzzyBone))
+                targetBone = BoneMapper.GetTargetBone(channel.NodeName);
+                if (string.IsNullOrEmpty(targetBone) || !skeletonBoneNames.Contains(targetBone))
                 {
-                    channelMap[fuzzyBone] = channel;
-                    fuzzyCount++;
+                    if (BoneMapper.TryFuzzyMapBone(channel.NodeName, skeletonBoneNames, out string fuzzyBone))
+                    {
+                        targetBone = fuzzyBone;
+                    }
                 }
             }
-        }
 
-        int animationId = RuntimeHelpers.GetHashCode(animation);
-        if (!loggedChannelMaps.Contains(animationId))
-        {
-            loggedChannelMaps.Add(animationId);
-
-            int legTargetCount = channelMap.Keys.Count(IsLegChainBone);
-            Console.WriteLine($"[Animator] Mapping for '{animation.Name}': direct={directCount}, explicit={explicitCount}, fuzzy={fuzzyCount}, totalTargets={channelMap.Count}, legTargets={legTargetCount}");
-
-            string[] importantLegTargets =
+            if (!string.IsNullOrEmpty(targetBone))
             {
-                "pelvis_82",
-                "leg_upper_l_74", "leg_lower_l_71", "ankle_l_70", "ball_l_69",
-                "leg_upper_r_81", "leg_lower_r_77", "ankle_r_76", "ball_r_75"
-            };
-
-            foreach (string bone in importantLegTargets)
-            {
-                Console.WriteLine($"[Animator]   {(channelMap.ContainsKey(bone) ? "OK" : "MISSING")} {bone}");
-            }
-
-            string[] importantArmTargets =
-            {
-                "clavicle_l_31", "arm_upper_l_30", "arm_lower_l_27", "hand_l_24",
-                "clavicle_r_59", "arm_upper_r_58", "arm_lower_r_55", "hand_r_52"
-            };
-
-            foreach (string bone in importantArmTargets)
-            {
-                if (channelMap.ContainsKey(bone))
+                if (!channelMap.TryGetValue(targetBone, out var bc))
                 {
-                    var ch = channelMap[bone];
-                    int rotCount = ch.RotationKeys.Count;
-                    string rotInfo = rotCount > 0
-                        ? string.Format("rotKeys={0} first={1:F3},{2:F3},{3:F3},{4:F3}", rotCount, ch.RotationKeys[0].Value.X, ch.RotationKeys[0].Value.Y, ch.RotationKeys[0].Value.Z, ch.RotationKeys[0].Value.W)
-                        : "no-rot-keys";
-                    Console.WriteLine($"[Animator]   OK {bone} <- {ch.NodeName} ({rotInfo})");
+                    bc = new BoneChannels();
+                    channelMap[targetBone] = bc;
+                }
+
+                if (channel.NodeName.Contains("_Translation") || (channel.PositionKeys.Count > 0 && channel.RotationKeys.Count == 0))
+                {
+                    bc.PositionChannel = channel;
+                }
+                else if (channel.NodeName.Contains("_Rotation") || (channel.RotationKeys.Count > 0 && channel.PositionKeys.Count == 0))
+                {
+                    bc.RotationChannel = channel;
                 }
                 else
                 {
-                    Console.WriteLine($"[Animator]   MISSING {bone}");
+                    if (channel.PositionKeys.Count > 0 && bc.PositionChannel == null) bc.PositionChannel = channel;
+                    if (channel.RotationKeys.Count > 0 && bc.RotationChannel == null) bc.RotationChannel = channel;
+                    if (channel.ScalingKeys.Count > 0 && bc.ScalingChannel == null) bc.ScalingChannel = channel;
+                }
+            }
+        }
+        return channelMap;
+    }
+
+    private void TraverseHierarchy(
+        Node node, 
+        Matrix4 parentTransform, 
+        List<AnimationLayer> layers, 
+        List<Dictionary<string, BoneChannels>> layerChannelMaps)
+    {
+        Matrix4 localTransform = ToOpenTk(node.Transform);
+
+        AnimationLayer? targetLayer = null;
+        BoneChannels? targetBoneChannels = null;
+
+        for (int i = layers.Count - 1; i >= 0; i--)
+        {
+            var layer = layers[i];
+            bool layerAffectsBone = layer.AffectedBones.Count == 0 || layer.AffectedBones.Contains(node.Name);
+            
+            if (layerAffectsBone)
+            {
+                var channelMap = layerChannelMaps[i];
+                if (channelMap.TryGetValue(node.Name, out var bc))
+                {
+                    targetLayer = layer;
+                    targetBoneChannels = bc;
+                    break; 
                 }
             }
         }
 
-        return channelMap;
-    }
-
-    private static bool IsLegChainBone(string boneName)
-    {
-        return boneName.Contains("leg_") || boneName.Contains("ankle_") || boneName.Contains("ball_") || boneName == "pelvis_82";
-    }
-
-    private void TraverseHierarchy(Node node, Matrix4 parentTransform, AnimationLayer layer, float ticksPerSecond, Dictionary<string, NodeAnimationChannel> channelMap)
-    {
-        Matrix4 localTransform = ToOpenTk(node.Transform);
-        bool layerAffectsBone = layer.AffectedBones.Count == 0 || layer.AffectedBones.Contains(node.Name);
-
-        if (channelMap.TryGetValue(node.Name, out NodeAnimationChannel? channel))
+        if (targetLayer != null && targetBoneChannels != null)
         {
-            if (layerAffectsBone)
-            {
-                bool overlayLayer = layer.AffectedBones.Count > 0;
-                bool extIdleBaseClip = layer.Name == "base" && layer.ClipKey == "ext_idle";
-                localTransform = ComposeNodeTransform(
-                    node,
-                    channel,
-                    layer.CurrentTime,
-                    ticksPerSecond,
-                    allowAnimatedTranslation: !overlayLayer && !extIdleBaseClip,
-                    allowAnimatedScale: !overlayLayer && !extIdleBaseClip,
-                    useRotationDeltaFromBind: overlayLayer || extIdleBaseClip);
-            }
+            double ticksPerSecond = targetLayer.Animation.TicksPerSecond > 0 ? targetLayer.Animation.TicksPerSecond : 25.0;
+            localTransform = ComposeNodeTransform(
+                node,
+                targetBoneChannels,
+                targetLayer.CurrentTime,
+                (float)ticksPerSecond,
+                useRotationDelta: true);
         }
+        // If no animation channel found, localTransform stays as bind pose (correct for idle/static bones)
 
         Matrix4 globalTransform = localTransform * parentTransform;
 
         if (boneBindings.TryGetValue(node.Name, out BoneBinding? binding))
         {
-            if (layerAffectsBone)
-            {
-                Matrix4 finalTransform = ToOpenTk(binding.OffsetMatrix) * globalTransform;
+            Matrix4 finalTransform = ToOpenTk(binding.OffsetMatrix) * globalTransform;
 
-                if (binding.Id >= 0 && binding.Id < BoneTransforms.Count)
-                {
-                    BoneTransforms[binding.Id] = finalTransform;
-                }
+            if (binding.Id >= 0 && binding.Id < BoneTransforms.Count)
+            {
+                BoneTransforms[binding.Id] = finalTransform;
             }
         }
 
         foreach (var child in node.Children)
         {
-            TraverseHierarchy(child, globalTransform, layer, ticksPerSecond, channelMap);
+            TraverseHierarchy(child, globalTransform, layers, layerChannelMaps);
         }
     }
 
+
     private Matrix4 ComposeNodeTransform(
         Node node,
-        NodeAnimationChannel channel,
+        BoneChannels bc,
         float currentTime,
         float ticksPerSecond,
-        bool allowAnimatedTranslation,
-        bool allowAnimatedScale,
-        bool useRotationDeltaFromBind)
+        bool useRotationDelta)
     {
         node.Transform.Decompose(out Vector3D baseScale, out Assimp.Quaternion baseRot, out Vector3D basePos);
 
-        Vector3D pos = allowAnimatedTranslation && channel.PositionKeys.Count > 0
-            ? GetInterpolatedVector(channel.PositionKeys, currentTime, ticksPerSecond)
-            : basePos;
-        OpenTK.Mathematics.Quaternion baseRotation = new OpenTK.Mathematics.Quaternion(baseRot.X, baseRot.Y, baseRot.Z, baseRot.W);
-        OpenTK.Mathematics.Quaternion rot;
-        if (channel.RotationKeys.Count > 0)
+        Vector3D pos = basePos;
+        if (bc.PositionChannel != null && bc.PositionChannel.PositionKeys.Count > 0)
         {
-            OpenTK.Mathematics.Quaternion animatedRotation = GetInterpolatedQuaternion(channel.RotationKeys, currentTime, ticksPerSecond);
-            if (useRotationDeltaFromBind)
+            Vector3D animatedPos = GetInterpolatedVector(bc.PositionChannel.PositionKeys, currentTime, ticksPerSecond);
+            Vector3D firstKeyPos = bc.PositionChannel.PositionKeys[0].Value;
+            pos = basePos + (animatedPos - firstKeyPos);
+        }
+
+        OpenTK.Mathematics.Quaternion baseRotation = new OpenTK.Mathematics.Quaternion(baseRot.X, baseRot.Y, baseRot.Z, baseRot.W);
+        OpenTK.Mathematics.Quaternion rot = baseRotation;
+
+        if (bc.RotationChannel != null && bc.RotationChannel.RotationKeys.Count > 0)
+        {
+            OpenTK.Mathematics.Quaternion animatedRotation = GetInterpolatedQuaternion(bc.RotationChannel.RotationKeys, currentTime, ticksPerSecond);
+            if (useRotationDelta)
             {
                 OpenTK.Mathematics.Quaternion firstKeyRotation = new OpenTK.Mathematics.Quaternion(
-                    channel.RotationKeys[0].Value.X,
-                    channel.RotationKeys[0].Value.Y,
-                    channel.RotationKeys[0].Value.Z,
-                    channel.RotationKeys[0].Value.W);
-                OpenTK.Mathematics.Quaternion deltaRotation = animatedRotation * OpenTK.Mathematics.Quaternion.Invert(firstKeyRotation);
-                rot = deltaRotation * baseRotation;
+                    bc.RotationChannel.RotationKeys[0].Value.X,
+                    bc.RotationChannel.RotationKeys[0].Value.Y,
+                    bc.RotationChannel.RotationKeys[0].Value.Z,
+                    bc.RotationChannel.RotationKeys[0].Value.W);
+                
+                OpenTK.Mathematics.Quaternion deltaRotation = OpenTK.Mathematics.Quaternion.Invert(firstKeyRotation) * animatedRotation;
+                rot = baseRotation * deltaRotation;
             }
             else
             {
                 rot = animatedRotation;
             }
         }
-        else
-        {
-            rot = baseRotation;
-        }
 
         rot.Normalize();
-        Vector3D scale = allowAnimatedScale && channel.ScalingKeys.Count > 0
-            ? GetInterpolatedVector(channel.ScalingKeys, currentTime, ticksPerSecond)
-            : baseScale;
 
-        Matrix4 posMatrix = Matrix4.CreateTranslation(pos.X, pos.Y, pos.Z);
-        Matrix4 rotMatrix = Matrix4.CreateFromQuaternion(rot);
+        Vector3D scale = baseScale;
+        if (bc.ScalingChannel != null && bc.ScalingChannel.ScalingKeys.Count > 0)
+        {
+            scale = GetInterpolatedVector(bc.ScalingChannel.ScalingKeys, currentTime, ticksPerSecond);
+        }
+
         Matrix4 scaleMatrix = Matrix4.CreateScale(scale.X, scale.Y, scale.Z);
+        Matrix4 rotMatrix = Matrix4.CreateFromQuaternion(rot);
+        Matrix4 posMatrix = Matrix4.CreateTranslation(pos.X, pos.Y, pos.Z);
 
         return scaleMatrix * rotMatrix * posMatrix;
     }
 
     private Vector3D GetInterpolatedVector(List<VectorKey> keys, float currentTime, float ticksPerSecond)
     {
-        if (keys.Count == 0)
-            return new Vector3D(0, 0, 0);
-
-        if (keys.Count == 1)
-            return keys[0].Value;
+        if (keys.Count == 0) return new Vector3D(0, 0, 0);
+        if (keys.Count == 1) return keys[0].Value;
 
         float time = currentTime * ticksPerSecond;
-
         int index = 0;
         for (int i = 0; i < keys.Count - 1; i++)
         {
@@ -333,8 +313,7 @@ public class Animator
         VectorKey key1 = keys[index];
         VectorKey key2 = keys[Math.Min(index + 1, keys.Count - 1)];
 
-        if (key1.Time == key2.Time)
-            return key1.Value;
+        if (key1.Time == key2.Time) return key1.Value;
 
         float t = (time - (float)key1.Time) / ((float)key2.Time - (float)key1.Time);
         t = Math.Max(0, Math.Min(1, t));
@@ -344,14 +323,10 @@ public class Animator
 
     private OpenTK.Mathematics.Quaternion GetInterpolatedQuaternion(List<QuatKey> keys, float currentTime, float ticksPerSecond)
     {
-        if (keys.Count == 0)
-            return OpenTK.Mathematics.Quaternion.Identity;
-
-        if (keys.Count == 1)
-            return new OpenTK.Mathematics.Quaternion(keys[0].Value.X, keys[0].Value.Y, keys[0].Value.Z, keys[0].Value.W);
+        if (keys.Count == 0) return OpenTK.Mathematics.Quaternion.Identity;
+        if (keys.Count == 1) return new OpenTK.Mathematics.Quaternion(keys[0].Value.X, keys[0].Value.Y, keys[0].Value.Z, keys[0].Value.W);
 
         float time = currentTime * ticksPerSecond;
-
         int index = 0;
         for (int i = 0; i < keys.Count - 1; i++)
         {
@@ -365,8 +340,7 @@ public class Animator
         QuatKey key1 = keys[index];
         QuatKey key2 = keys[Math.Min(index + 1, keys.Count - 1)];
 
-        if (key1.Time == key2.Time)
-            return new OpenTK.Mathematics.Quaternion(key1.Value.X, key1.Value.Y, key1.Value.Z, key1.Value.W);
+        if (key1.Time == key2.Time) return new OpenTK.Mathematics.Quaternion(key1.Value.X, key1.Value.Y, key1.Value.Z, key1.Value.W);
 
         float t = (time - (float)key1.Time) / ((float)key2.Time - (float)key1.Time);
         t = Math.Max(0, Math.Min(1, t));

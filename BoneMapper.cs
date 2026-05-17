@@ -234,6 +234,55 @@ public static class BoneMapper
             if (availableBones.Contains("ball_r_75")) { targetBone = "ball_r_75"; return true; }
         }
 
+        // Arm fuzzy matching
+        if (lower.Contains("left") && lower.Contains("shoulder"))
+        {
+            if (availableBones.Contains("clavicle_l_31")) { targetBone = "clavicle_l_31"; return true; }
+        }
+        if (lower.Contains("left") && lower.Contains("arm") && !lower.Contains("forearm"))
+        {
+            if (availableBones.Contains("arm_upper_l_30")) { targetBone = "arm_upper_l_30"; return true; }
+        }
+        if (lower.Contains("left") && lower.Contains("forearm"))
+        {
+            if (availableBones.Contains("arm_lower_l_27")) { targetBone = "arm_lower_l_27"; return true; }
+        }
+        if (lower.Contains("left") && lower.Contains("hand") && !lower.Contains("index") && !lower.Contains("thumb") && !lower.Contains("middle") && !lower.Contains("ring") && !lower.Contains("pinky"))
+        {
+            if (availableBones.Contains("hand_l_24")) { targetBone = "hand_l_24"; return true; }
+        }
+
+        if (lower.Contains("right") && lower.Contains("shoulder"))
+        {
+            if (availableBones.Contains("clavicle_r_59")) { targetBone = "clavicle_r_59"; return true; }
+        }
+        if (lower.Contains("right") && lower.Contains("arm") && !lower.Contains("forearm"))
+        {
+            if (availableBones.Contains("arm_upper_r_58")) { targetBone = "arm_upper_r_58"; return true; }
+        }
+        if (lower.Contains("right") && lower.Contains("forearm"))
+        {
+            if (availableBones.Contains("arm_lower_r_55")) { targetBone = "arm_lower_r_55"; return true; }
+        }
+        if (lower.Contains("right") && lower.Contains("hand") && !lower.Contains("index") && !lower.Contains("thumb") && !lower.Contains("middle") && !lower.Contains("ring") && !lower.Contains("pinky"))
+        {
+            if (availableBones.Contains("hand_r_52")) { targetBone = "hand_r_52"; return true; }
+        }
+
+        // Spine/torso fuzzy matching
+        if ((lower.Contains("spine") || lower.Contains("chest")) && !lower.Contains("spine3") && !lower.Contains("spine2") && !lower.Contains("spine1") && !lower.Contains("spine0"))
+        {
+            if (availableBones.Contains("spine_0_68")) { targetBone = "spine_0_68"; return true; }
+        }
+        if (lower.Contains("neck"))
+        {
+            if (availableBones.Contains("neck_0_3")) { targetBone = "neck_0_3"; return true; }
+        }
+        if (lower.Contains("head") && !lower.Contains("headtop"))
+        {
+            if (availableBones.Contains("head_0_0")) { targetBone = "head_0_0"; return true; }
+        }
+
         return false;
     }
 

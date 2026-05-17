@@ -61,10 +61,11 @@ public class Player
 
             LoadLegAnimations();
 
-            PlayAnimation("ext_idle");
-            if (string.IsNullOrEmpty(currentAnimationState) && playerModel.Animations.Count > 0)
-                animator.PlayAnimation(playerModel.Animations[0].Name, "base");
+            // Explicitly set initial idle state
+            currentAnimationState = "ext_idle";
+            animator.PlayAnimation("ext_idle", "base");
         }
+
 
         if (playerModel.Height > 0)
         {
@@ -105,10 +106,15 @@ public class Player
     private string? ResolveAnimationName(string requestedName)
     {
         if (animator == null) return null;
+
+        // Direct match first
         if (animator.HasAnimation(requestedName)) return requestedName;
 
-        if (requestedName.Equals("idle", StringComparison.OrdinalIgnoreCase) && animator.HasAnimation("ext_idle"))
-            return "ext_idle";
+        // Force idle mapping
+        if (requestedName.Equals("idle", StringComparison.OrdinalIgnoreCase))
+        {
+            return animator.HasAnimation("ext_idle") ? "ext_idle" : null;
+        }
 
         string capitalized = char.ToUpper(requestedName[0]) + requestedName.Substring(1);
         if (animator.HasAnimation(capitalized)) return capitalized;
@@ -123,6 +129,7 @@ public class Player
 
         return null;
     }
+
 
     private MovementDirection GetMovementDirection(Vector3 moveDirection, Vector3 cameraForward)
     {
