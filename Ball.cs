@@ -6,12 +6,15 @@ public class Ball
 {
     public Vector3 Position;
     public Vector3 Velocity;
-    public float Radius = 0.1f;
+    public float Radius = 0.2f;
     private Model model;
+    private Quaternion orientation = Quaternion.Identity;
 
     private const float Gravity = -13.33f;
-    private const float Friction = 0.4f;
-    private const float Bounciness = 0.65f;
+    private const float RollingFriction = 5.5f; 
+    private const float AirResistance = 0.15f;
+    private const float Bounciness = 0.55f;
+    private const float StopSpeedThreshold = 0.06f; 
 
     public Ball(string modelPath, Vector3 startPosition)
     {
@@ -21,85 +24,151 @@ public class Ball
 
     public void Update(List<Player> allPlayers, List<(Vector3 v0, Vector3 v1, Vector3 v2)> collisionTriangles, float deltaTime)
     {
-        Velocity.Y += Gravity * deltaTime;
+        int substeps = 4;
+        float stepDt = deltaTime / substeps;
 
-        Velocity.X *= (1.0f - 0.15f * deltaTime);
-        Velocity.Z *= (1.0f - 0.15f * deltaTime);
-
-        Position += Velocity * deltaTime;
-
-        foreach (var player in allPlayers)
+        for (int step = 0; step < substeps; step++)
         {
-            Vector3 toBall = Position - player.Position;
-            float horizontalDist = new Vector2(toBall.X, toBall.Z).Length;
-            
-            if (Position.Y >= player.Position.Y - Radius && Position.Y <= player.Position.Y + Player.StandingHeight + Radius)
+            Vector3 oldPosition = Position;
+
+            Velocity.Y += Gravity * stepDt;
+            Velocity.X *= MathF.Exp(-AirResistance * stepDt);
+            Velocity.Z *= MathF.Exp(-AirResistance * stepDt);
+
+            Position += Velocity * stepDt;
+
+            foreach (var player in allPlayers)
             {
-                float minDist = Player.PlayerRadius + Radius;
-                if (horizontalDist < minDist)
+                Vector3 toBall = Position - player.Position;
+                float horizontalDist = new Vector2(toBall.X, toBall.Z).Length;
+                
+                if (Position.Y >= player.Position.Y - Radius && Position.Y <= player.Position.Y + Player.StandingHeight + Radius)
                 {
-                    Vector3 pushDir = new Vector3(toBall.X, 0, toBall.Z);
-                    if (pushDir.LengthSquared < 0.001f) pushDir = Vector3.UnitX;
-                    pushDir.Normalize();
-
-                    Position.X = player.Position.X + pushDir.X * minDist;
-                    Position.Z = player.Position.Z + pushDir.Z * minDist;
-
-                    Vector3 kickVel = pushDir * 3.5f;
-                    if (player.Velocity.LengthSquared > 0.1f)
+                    float minDist = Player.PlayerRadius + Radius;
+                    if (horizontalDist < minDist)
                     {
-                        kickVel += player.Velocity * 1.3f;
-                    }
-                    kickVel.Y = Math.Max(kickVel.Y, 2.5f);
-                    Velocity = kickVel;
-                }
-            }
-        }
+                        Vector3 pushDir = new Vector3(toBall.X, 0, toBall.Z);
+                        if (pushDir.LengthSquared < 0.001f) pushDir = Vector3.UnitX;
+                        pushDir.Normalize();
 
-        if (collisionTriangles != null)
-        {
-            foreach (var (v0, v1, v2) in collisionTriangles)
-            {
-                float minX = Math.Min(v0.X, Math.Min(v1.X, v2.X)) - Radius;
-                float maxX = Math.Max(v0.X, Math.Max(v1.X, v2.X)) + Radius;
-                float minY = Math.Min(v0.Y, Math.Min(v1.Y, v2.Y)) - Radius;
-                float maxY = Math.Max(v0.Y, Math.Max(v1.Y, v2.Y)) + Radius;
-                float minZ = Math.Min(v0.Z, Math.Min(v1.Z, v2.Z)) - Radius;
-                float maxZ = Math.Max(v0.Z, Math.Max(v1.Z, v2.Z)) + Radius;
+                        Position.X = player.Position.X + pushDir.X * minDist;
+                        Position.Z = player.Position.Z + pushDir.Z * minDist;
 
-                if (Position.X < minX || Position.X > maxX ||
-                    Position.Y < minY || Position.Y > maxY ||
-                    Position.Z < minZ || Position.Z > maxZ)
-                {
-                    continue;
-                }
-
-                Vector3 closestPt = ClosestPointOnTriangle(Position, v0, v1, v2);
-                Vector3 toBall = Position - closestPt;
-                float distSq = toBall.LengthSquared;
-
-                if (distSq < Radius * Radius && distSq > 0.00001f)
-                {
-                    float dist = MathF.Sqrt(distSq);
-                    Vector3 normal = toBall / dist;
-
-                    Position = closestPt + normal * Radius;
-
-                    float dot = Vector3.Dot(Velocity, normal);
-                    if (dot < 0)
-                    {
-                        Velocity = Velocity - (1.0f + Bounciness) * dot * normal;
-                        Vector3 tangent = Velocity - Vector3.Dot(Velocity, normal) * normal;
-                        Velocity -= tangent * Friction;
+                        Vector3 kickVel = pushDir * 3.5f;
+                        if (player.Velocity.LengthSquared > 0.1f)
+                        {
+                            kickVel += player.Velocity * 1.3f;
+                        }
+                        kickVel.Y = Math.Max(kickVel.Y, 2.5f);
+                        Velocity = kickVel;
                     }
                 }
             }
-        }
 
-        if (Position.Y > Game.MaxMapHeight - Radius)
-        {
-            Position.Y = Game.MaxMapHeight - Radius;
-            if (Velocity.Y > 0) Velocity.Y = -Velocity.Y * Bounciness;
+            Vector3 lastSurfaceNormal = Vector3.UnitY;
+            bool isTouchingSurface = false;
+
+            if (collisionTriangles != null)
+            {
+                for (int iteration = 0; iteration < 3; iteration++)
+                {
+                    foreach (var tri in collisionTriangles)
+                    {
+                        float minX = Math.Min(tri.v0.X, Math.Min(tri.v1.X, tri.v2.X)) - Radius;
+                        float maxX = Math.Max(tri.v0.X, Math.Max(tri.v1.X, tri.v2.X)) + Radius;
+                        float minY = Math.Min(tri.v0.Y, Math.Min(tri.v1.Y, tri.v2.Y)) - Radius;
+                        float maxY = Math.Max(tri.v0.Y, Math.Max(tri.v1.Y, tri.v2.Y)) + Radius;
+                        float minZ = Math.Min(tri.v0.Z, Math.Min(tri.v1.Z, tri.v2.Z)) - Radius;
+                        float maxZ = Math.Max(tri.v0.Z, Math.Max(tri.v1.Z, tri.v2.Z)) + Radius;
+
+                        if (Position.X < minX || Position.X > maxX ||
+                            Position.Y < minY || Position.Y > maxY ||
+                            Position.Z < minZ || Position.Z > maxZ)
+                        {
+                            continue;
+                        }
+
+                        Vector3 closestPt = ClosestPointOnTriangle(Position, tri.v0, tri.v1, tri.v2);
+                        Vector3 toBall = Position - closestPt;
+                        float distSq = toBall.LengthSquared;
+                        Vector3 normal;
+
+                        if (distSq < 0.00001f)
+                        {
+                            normal = Vector3.Cross(tri.v1 - tri.v0, tri.v2 - tri.v0).Normalized();
+                            if (Vector3.Dot(Velocity, normal) > 0) normal = -normal;
+                            Position = closestPt + normal * (Radius + 0.012f);
+                            distSq = Radius * Radius;
+                        }
+
+                        if (distSq < Radius * Radius)
+                        {
+                            float dist = MathF.Sqrt(distSq);
+                            normal = (dist > 0.0001f) ? toBall / dist : Vector3.Cross(tri.v1 - tri.v0, tri.v2 - tri.v0).Normalized();
+
+                            Position = closestPt + normal * (Radius + 0.012f);
+                            lastSurfaceNormal = normal;
+                            isTouchingSurface = true;
+
+                            float normalVel = Vector3.Dot(Velocity, normal);
+                            if (normalVel < 0)
+                            {
+                                float bounceFactor = (-normalVel > 1.0f) ? (1.0f + Bounciness) : 1.0f;
+                                Velocity -= normal * bounceFactor * normalVel;
+                            }
+
+                            Vector3 gravityVec = new Vector3(0, Gravity, 0);
+                            Vector3 slopeAcceleration = gravityVec - Vector3.Dot(gravityVec, normal) * normal;
+                            Velocity += slopeAcceleration * stepDt;
+
+                            Vector3 tangentVel = Velocity - Vector3.Dot(Velocity, normal) * normal;
+                            if (tangentVel.LengthSquared > 0.0001f)
+                            {
+                                Velocity -= tangentVel * (1.0f - MathF.Exp(-RollingFriction * stepDt));
+                                
+                                float linearDrop = 0.35f * stepDt;
+                                if (tangentVel.Length <= linearDrop)
+                                    Velocity -= tangentVel;
+                                else
+                                    Velocity -= tangentVel.Normalized() * linearDrop;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (Position.Y > Game.MaxMapHeight - Radius)
+            {
+                Position.Y = Game.MaxMapHeight - Radius;
+                if (Velocity.Y > 0) Velocity.Y = -Velocity.Y * Bounciness;
+            }
+
+            if (isTouchingSurface && Velocity.LengthSquared < (StopSpeedThreshold * StopSpeedThreshold))
+            {
+                Velocity = Vector3.Zero;
+            }
+
+            Vector3 deltaPos = Position - oldPosition;
+            float distanceMoved = deltaPos.Length;
+            if (distanceMoved > 0f)
+            {
+                Vector3 currentNormal = isTouchingSurface ? lastSurfaceNormal : Vector3.UnitY;
+                Vector3 rotationAxis = Vector3.Cross(currentNormal, deltaPos);
+                
+                if (rotationAxis.LengthSquared < 0.00001f)
+                {
+                    rotationAxis = Vector3.Cross(Vector3.UnitY, deltaPos);
+                }
+
+                if (rotationAxis.LengthSquared > 0f)
+                {
+                    rotationAxis.Normalize();
+                    float angle = distanceMoved / Radius;
+                    Quaternion deltaRotation = Quaternion.FromAxisAngle(rotationAxis, angle);
+                    orientation = deltaRotation * orientation;
+                    orientation.Normalize();
+                }
+            }
         }
     }
 
@@ -138,7 +207,11 @@ public class Ball
 
     public void Draw(Shader shader)
     {
-        Matrix4 modelMatrix = Matrix4.CreateScale(Radius * 2.5f) * Matrix4.CreateTranslation(Position);
+        Matrix4 scaleMat = Matrix4.CreateScale(Radius);
+        Matrix4 rotMat = Matrix4.CreateFromQuaternion(orientation);
+        Matrix4 transMat = Matrix4.CreateTranslation(Position);
+
+        Matrix4 modelMatrix = scaleMat * rotMat * transMat;
         shader.SetMatrix4("model", modelMatrix);
         shader.SetInt("hasSkinning", 0);
         model.Draw(shader);
