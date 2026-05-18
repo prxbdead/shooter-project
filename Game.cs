@@ -194,45 +194,48 @@ public class Game : GameWindow
         collisionTriangles = mapModel.GetCollisionTriangles();
         GenerateMapCollisionMesh();
         
-        skybox = new Skybox("assets/skyboxes/dust2.png");
+        skybox = new Skybox("assets/skyboxes/desert.png");
 
         Vector3[] ctSpawns = {
-            new Vector3(20.0f, 2.0f, -43.0f),
-            new Vector3(21.5f, 2.0f, -43.0f),
-            new Vector3(18.5f, 2.0f, -43.0f),
-            new Vector3(20.0f, 2.0f, -44.5f),
-            new Vector3(21.5f, 2.0f, -44.5f)
+            new Vector3(1.5f, -2.2f, -41.0f),
+            new Vector3(3.0f, -2.2f, -42.0f),
+            new Vector3(4.5f, -2.2f, -41.5f),
+            new Vector3(6.0f, -2.2f, -42.5f),
+            new Vector3(7.5f, -2.2f, -41.2f)
         };
 
         Vector3[] tSpawns = {
-            new Vector3(15.0f, 2.0f, -38.0f),
-            new Vector3(13.5f, 2.0f, -38.0f),
-            new Vector3(16.5f, 2.0f, -38.0f),
-            new Vector3(15.0f, 2.0f, -36.5f),
-            new Vector3(13.5f, 2.0f, -36.5f)
+            new Vector3(-10.0f, 2.2f, 12.0f),
+            new Vector3(-11.5f, 2.3f, 13.5f),
+            new Vector3(-13.0f, 2.4f, 15.0f),
+            new Vector3(-14.5f, 2.5f, 16.5f),
+            new Vector3(-11.0f, 2.3f, 15.5f)
         };
-
-        for (int i = 0; i < 5; i++)
-        {
-            var p = new Player(ctSpawns[i], "assets/characters/ct/model.fbx", mapModel);
-            p.EquipWeapon("assets/weapons/m4a4.glb", "mixamorig:RightHand", "v_weapon_m4a1_trigger_1", new Vector3(-44.6f, 300.6f, -30.5f), new Vector3(-61.5f, 300.4f, -29.3f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
-            allPlayers.Add(p);
-        }
 
         for (int i = 0; i < 5; i++)
         {
             var p = new Player(tSpawns[i], "assets/characters/t/model.fbx", mapModel);
-            p.EquipWeapon("assets/weapons/ak47.glb", "mixamorig:RightHand", "v_weapon_ak47_trigger_1", new Vector3(-44.6f, 300.6f, -30.5f), new Vector3(-61.5f, 300.4f, -29.3f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
+            p.EquipWeapon("assets/weapons/ak47.glb", "mixamorig:RightHand", "v_weapon_ak47_trigger_1", new Vector3(-42.1f, 308.9f, -14.7f), new Vector3(-68.2f, 307.5f, -25.7f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
+            p.Yaw = 90.0f;
+            allPlayers.Add(p);
+        }
+
+        for (int i = 0; i < 5; i++)
+        {
+            var p = new Player(ctSpawns[i], "assets/characters/ct/model.fbx", mapModel);
+            p.EquipWeapon("assets/weapons/m4a4.glb", "mixamorig:RightHand", "v_weapon_m4a1_trigger_1", new Vector3(-42.1f, 308.9f, -14.7f), new Vector3(-68.2f, 307.5f, -25.7f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
+            p.Yaw = -90.0f;
             allPlayers.Add(p);
         }
 
         controlledPlayer = allPlayers[0];
+        camera.Yaw = -controlledPlayer.Yaw;
 
         string ballModelPath = "assets/models/ball.fbx";
         if (!System.IO.File.Exists(ballModelPath)) ballModelPath = "assets/models/ball.glb";
         if (!System.IO.File.Exists(ballModelPath)) ballModelPath = "assets/models/ball.obj";
         
-        gameBall = new Ball(ballModelPath, controlledPlayer.Position + new Vector3(0f, 1f, 2f));
+        gameBall = new Ball(ballModelPath, new Vector3(-28.0f, 2.3f, 9.0f));
 
         camera.Distance = 8.0f;
         CursorState = CursorState.Grabbed;
@@ -382,7 +385,7 @@ public class Game : GameWindow
             {
                 string line = glyph[row];
                 for (int col = 0; col < line.Length; col++)
-                {
+                    {
                     if (line[col] != '#') continue;
                     vertices.Add(cursorX + col * (HudCellSize + HudCellGap));
                     vertices.Add(startY + row * (HudCellSize + HudCellGap));
@@ -412,12 +415,48 @@ public class Game : GameWindow
         var mouse = MouseState;
         camera.ProcessMouseMovement(mouse.Delta.X, mouse.Delta.Y);
 
+        Vector3 forward = new Vector3((float)Math.Cos(MathHelper.DegreesToRadians(camera.Yaw)), 0, (float)Math.Sin(MathHelper.DegreesToRadians(camera.Yaw))).Normalized();
+        Vector3 right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
+
+        Vector3 humanWishDir = Vector3.Zero;
+        if (input.IsKeyDown(Keys.W)) humanWishDir += forward;
+        if (input.IsKeyDown(Keys.S)) humanWishDir -= forward;
+        if (input.IsKeyDown(Keys.A)) humanWishDir -= right;
+        if (input.IsKeyDown(Keys.D)) humanWishDir += right;
+        if (humanWishDir != Vector3.Zero) humanWishDir.Normalize();
+
+        float humanDesiredYaw = MathHelper.RadiansToDegrees((float)Math.Atan2(-forward.Z, forward.X));
+
+        PlayerInput humanInput = new PlayerInput
+        {
+            WishDir = humanWishDir,
+            JumpPressed = input.IsKeyDown(Keys.Space),
+            CrouchPressed = input.IsKeyDown(Keys.LeftControl),
+            WalkPressed = input.IsKeyDown(Keys.LeftShift),
+            DesiredYaw = humanDesiredYaw,
+            LookDir = forward
+        };
+
         for (int i = 0; i < allPlayers.Count; i++)
         {
             if (allPlayers[i] == controlledPlayer)
-                allPlayers[i].Update(input, camera.Yaw, deltaTime, collisionTriangles);
+            {
+                allPlayers[i].Update(humanInput, deltaTime, collisionTriangles);
+            }
             else
-                allPlayers[i].Update(null, 0, deltaTime, collisionTriangles);
+            {
+                Vector3 botLookDir = new Vector3((float)Math.Cos(MathHelper.DegreesToRadians(allPlayers[i].Yaw)), 0, -(float)Math.Sin(MathHelper.DegreesToRadians(allPlayers[i].Yaw))).Normalized();
+                PlayerInput botInput = new PlayerInput
+                {
+                    WishDir = Vector3.Zero,
+                    JumpPressed = false,
+                    CrouchPressed = false,
+                    WalkPressed = false,
+                    DesiredYaw = allPlayers[i].Yaw,
+                    LookDir = botLookDir
+                };
+                allPlayers[i].Update(botInput, deltaTime, collisionTriangles);
+            }
         }
 
         gameBall.Update(allPlayers, collisionTriangles, deltaTime);

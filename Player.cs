@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using OpenTK.Mathematics;
-using OpenTK.Windowing.GraphicsLibraryFramework;
 
 public class Player
 {
@@ -240,13 +239,11 @@ public class Player
         Velocity += wishDir * accelSpeed;
     }
 
-    public void Update(KeyboardState? input, float cameraYaw, float deltaTime, List<(Vector3 v0, Vector3 v1, Vector3 v2)> collisionTriangles)
+    public void Update(PlayerInput input, float deltaTime, List<(Vector3 v0, Vector3 v1, Vector3 v2)> collisionTriangles)
     {
         if (animator != null) animator.Update(deltaTime);
 
-        bool IsKeyDown(Keys key) => input != null && input.IsKeyDown(key);
-
-        if (IsKeyDown(Keys.LeftControl))
+        if (input.CrouchPressed)
         {
             isCrouching = true;
             Hitbox.Height = CrouchHeight;
@@ -269,25 +266,17 @@ public class Player
 
         float targetSpeed = MaxRunSpeed;
         if (isCrouching) targetSpeed = MaxCrouchSpeed;
-        else if (IsKeyDown(Keys.LeftShift)) targetSpeed = MaxWalkSpeed;
+        else if (input.WalkPressed) targetSpeed = MaxWalkSpeed;
 
-        Vector3 forward = new Vector3((float)Math.Cos(MathHelper.DegreesToRadians(cameraYaw)), 0, (float)Math.Sin(MathHelper.DegreesToRadians(cameraYaw))).Normalized();
-        Vector3 right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
-        Yaw = MathHelper.RadiansToDegrees((float)Math.Atan2(-forward.Z, forward.X));
-
-        Vector3 wishDir = Vector3.Zero;
-        if (IsKeyDown(Keys.W)) wishDir += forward;
-        if (IsKeyDown(Keys.S)) wishDir -= forward;
-        if (IsKeyDown(Keys.A)) wishDir -= right;
-        if (IsKeyDown(Keys.D)) wishDir += right;
-        if (wishDir != Vector3.Zero) wishDir.Normalize();
+        Yaw = input.DesiredYaw;
+        Vector3 wishDir = input.WishDir;
 
         if (isGrounded)
         {
             ApplyFriction(deltaTime);
             PM_Accelerate(wishDir, targetSpeed, GroundAccel, deltaTime);
 
-            if (IsKeyDown(Keys.Space))
+            if (input.JumpPressed)
             {
                 Velocity.Y = JumpVelocity;
                 isGrounded = false;
@@ -312,7 +301,7 @@ public class Player
             Hitbox.UpdatePosition(Position);
         }
 
-        HandleAnimations(forward, targetSpeed);
+        HandleAnimations(input.LookDir, MaxRunSpeed);
 
         CameraTarget = Vector3.Lerp(CameraTarget, Position, 15.0f * deltaTime);
     }
