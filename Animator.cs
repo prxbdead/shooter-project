@@ -35,7 +35,6 @@ public class Animator
     private readonly Matrix4 globalInverseTransform;
 
     public List<Matrix4> BoneTransforms { get; private set; } = new List<Matrix4>();
-
     public Dictionary<string, Matrix4> BoneWorldTransforms { get; private set; } = new Dictionary<string, Matrix4>();
 
     private static readonly Dictionary<string, string> MixamoToTargetMap = new(StringComparer.OrdinalIgnoreCase)
@@ -46,22 +45,18 @@ public class Animator
         { "mixamorig:Spine2", "spine_2_58" },
         { "mixamorig:Neck", "neck_0_2" },
         { "mixamorig:Head", "head_0_0" },
-
         { "mixamorig:LeftShoulder", "clavicle_l_29" },
         { "mixamorig:LeftArm", "arm_upper_l_28" },
         { "mixamorig:LeftForeArm", "arm_lower_l_25" },
         { "mixamorig:LeftHand", "hand_l_22" },
-
         { "mixamorig:RightShoulder", "clavicle_r_56" },
         { "mixamorig:RightArm", "arm_upper_r_55" },
         { "mixamorig:RightForeArm", "arm_lower_r_52" },
         { "mixamorig:RightHand", "hand_r_49" },
-
         { "mixamorig:LeftUpLeg", "leg_upper_l_64" },
         { "mixamorig:LeftLeg", "leg_lower_l_63" },
         { "mixamorig:LeftFoot", "ankle_l_62" },
         { "mixamorig:LeftToeBase", "ball_l_61" },
-
         { "mixamorig:RightUpLeg", "leg_upper_r_68" },
         { "mixamorig:RightLeg", "leg_lower_r_67" },
         { "mixamorig:RightFoot", "ankle_r_66" },
@@ -119,17 +114,12 @@ public class Animator
             animationLayers.Remove(layer);
     }
 
-    public void StopAll()
-    {
-        animationLayers.Clear();
-    }
-
     public void SetLayerPlaybackSpeed(string layerName, float speed)
     {
         var layer = animationLayers.FirstOrDefault(l => l.Name == layerName);
         if (layer != null)
         {
-            layer.PlaybackSpeed = Math.Max(0.05f, speed);
+            layer.PlaybackSpeed = speed;
         }
     }
 
@@ -153,7 +143,14 @@ public class Animator
             float duration = (float)(layer.Animation.DurationInTicks / ticksPerSecond);
             if (duration > 0f && layer.CurrentTime > duration)
             {
-                layer.CurrentTime %= duration;
+                if (layer.ClipKey == "death" || layer.ClipKey == "crouch_death")
+                {
+                    layer.CurrentTime = duration;
+                }
+                else
+                {
+                    layer.CurrentTime %= duration;
+                }
             }
 
             layerChannelMaps.Add(BuildChannelMap(layer.Animation));
@@ -259,7 +256,6 @@ public class Animator
         }
 
         Matrix4 globalTransform = localTransform * parentTransform;
-
         BoneWorldTransforms[node.Name] = globalTransform;
 
         if (boneBindings.TryGetValue(node.Name, out BoneBinding? binding))
@@ -347,6 +343,8 @@ public class Animator
         if (keys.Count == 1) return keys[0].Value;
 
         float time = currentTime * ticksPerSecond;
+        if (time >= keys[keys.Count - 1].Time) return keys[keys.Count - 1].Value;
+
         int index = 0;
         for (int i = 0; i < keys.Count - 1; i++)
         {
@@ -358,12 +356,10 @@ public class Animator
         }
 
         VectorKey key1 = keys[index];
-        VectorKey key2 = keys[Math.Min(index + 1, keys.Count - 1)];
-
-        if (key1.Time == key2.Time) return key1.Value;
+        VectorKey key2 = keys[index + 1];
 
         float t = (time - (float)key1.Time) / ((float)key2.Time - (float)key1.Time);
-        t = Math.Max(0, Math.Min(1, t));
+        t = Math.Max(0f, Math.Min(1f, t));
 
         return key1.Value * (1 - t) + key2.Value * t;
     }
@@ -374,6 +370,8 @@ public class Animator
         if (keys.Count == 1) return new OpenTK.Mathematics.Quaternion(keys[0].Value.X, keys[0].Value.Y, keys[0].Value.Z, keys[0].Value.W);
 
         float time = currentTime * ticksPerSecond;
+        if (time >= keys[keys.Count - 1].Time) return new OpenTK.Mathematics.Quaternion(keys[keys.Count - 1].Value.X, keys[keys.Count - 1].Value.Y, keys[keys.Count - 1].Value.Z, keys[keys.Count - 1].Value.W);
+
         int index = 0;
         for (int i = 0; i < keys.Count - 1; i++)
         {
@@ -385,12 +383,10 @@ public class Animator
         }
 
         QuatKey key1 = keys[index];
-        QuatKey key2 = keys[Math.Min(index + 1, keys.Count - 1)];
-
-        if (key1.Time == key2.Time) return new OpenTK.Mathematics.Quaternion(key1.Value.X, key1.Value.Y, key1.Value.Z, key1.Value.W);
+        QuatKey key2 = keys[index + 1];
 
         float t = (time - (float)key1.Time) / ((float)key2.Time - (float)key1.Time);
-        t = Math.Max(0, Math.Min(1, t));
+        t = Math.Max(0f, Math.Min(1f, t));
 
         var qa = key1.Value;
         var qb = key2.Value;

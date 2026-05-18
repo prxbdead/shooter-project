@@ -7,6 +7,8 @@ public class Weapon
     public Model GunModel { get; private set; }
     public string RightHandBone { get; set; }
     public string TriggerJoint { get; set; }
+    public float Damage { get; private set; }
+    public float FireRate { get; private set; } = 0.1f;
 
     private Matrix4 triggerInverseTransform = Matrix4.Identity;
 
@@ -15,6 +17,17 @@ public class Weapon
         GunModel = new Model(modelPath);
         RightHandBone = rightHandBone;
         TriggerJoint = triggerJoint;
+
+        if (modelPath.Contains("ak47") || modelPath.Contains("ak-47"))
+        {
+            Damage = 34.0f; 
+            FireRate = 0.1f;
+        }
+        else
+        {
+            Damage = 22.0f; 
+            FireRate = 0.09f;
+        }
 
         if (GunModel.TryGetNodeTransform(TriggerJoint, out Matrix4 triggerTransform))
         {
@@ -36,7 +49,6 @@ public class Weapon
             Matrix4 gunMatrix = triggerInverseTransform * scaleMat * (rotX * rotY * rotZ) * offsetMat * handTransform * playerModelMatrix;
             
             shader.SetMatrix4("model", gunMatrix);
-            
             shader.SetInt("hasSkinning", 0);
             
             GunModel.Draw(shader);

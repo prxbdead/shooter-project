@@ -8,4 +8,5 @@ public struct PlayerInput
     public bool WalkPressed;
     public float DesiredYaw;
     public Vector3 LookDir;
+    public bool ShootPressed;
 }

@@ -11,8 +11,27 @@ public class Camera
 
     public Camera() { }
 
-    public Matrix4 GetViewMatrix(Vector3 targetPosition, List<(Vector3, Vector3, Vector3)>? collisionTriangles = null)
+    public Vector3 GetFrontDirection()
     {
+        float pitchRad = MathHelper.DegreesToRadians(Pitch);
+        float yawRad = MathHelper.DegreesToRadians(Yaw);
+        return new Vector3(
+            MathF.Cos(pitchRad) * MathF.Cos(yawRad),
+            MathF.Sin(pitchRad),
+            MathF.Cos(pitchRad) * MathF.Sin(yawRad)
+        ).Normalized();
+    }
+
+    public Matrix4 GetViewMatrix(Vector3 targetPosition, List<(Vector3, Vector3, Vector3)>? collisionTriangles = null, bool firstPerson = false)
+    {
+        Vector3 focusPoint = targetPosition;
+
+        if (firstPerson)
+        {
+            Vector3 front = GetFrontDirection();
+            return Matrix4.LookAt(focusPoint, focusPoint + front, Vector3.UnitY);
+        }
+
         float horizontalDistance = Distance * (float)Math.Cos(MathHelper.DegreesToRadians(Pitch));
         float verticalDistance = Distance * (float)Math.Sin(MathHelper.DegreesToRadians(Pitch));
 
@@ -20,8 +39,7 @@ public class Camera
         float offsetX = horizontalDistance * (float)Math.Cos(theta);
         float offsetZ = horizontalDistance * (float)Math.Sin(theta);
 
-        Vector3 focusPoint = targetPosition + Vector3.UnitY * 1.5f;
-        Vector3 desiredPosition = new Vector3(targetPosition.X - offsetX, targetPosition.Y + verticalDistance + 2.0f, targetPosition.Z - offsetZ);
+        Vector3 desiredPosition = new Vector3(focusPoint.X - offsetX, focusPoint.Y + verticalDistance, focusPoint.Z - offsetZ);
 
         Vector3 rayDir = desiredPosition - focusPoint;
         float maxDist = rayDir.Length;

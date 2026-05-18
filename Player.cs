@@ -55,6 +55,12 @@ public class Player
     public float GunScale = 1.10f;
     public Vector3 GunOffset = new Vector3(0.031f, 0.134f, -0.020f); 
 
+    public int Team { get; set; } 
+    public float Health { get; set; } = 100.0f;
+    public bool IsDead => Health <= 0.0f;
+    private float shootCooldown = 0.0f;
+    private bool deathAnimationTriggered = false;
+
     public Player(Vector3 spawnPosition, string modelPath, Model mapCollisionModel)
     {
         Position = spawnPosition;
@@ -70,6 +76,100 @@ public class Player
         }
 
         if (playerModel.Height > 0) Scale = StandingHeight / playerModel.Height;
+    }
+
+    public void TakeDamage(float damage)
+    {
+        if (IsDead) return;
+        Health = Math.Max(0.0f, Health - damage);
+    }
+
+    public bool CanShoot()
+    {
+        if (IsDead || CurrentWeapon == null || shootCooldown > 0.0f) return false;
+        return true;
+    }
+
+    public void ResetShootCooldown()
+    {
+        if (CurrentWeapon != null) shootCooldown = CurrentWeapon.FireRate;
+    }
+
+    public bool IntersectsRay(Vector3 rayOrigin, Vector3 rayDir, out float distance)
+    {
+        distance = 0f;
+        if (IsDead) return false;
+
+        Vector3 capsuleStart = Position;
+        Vector3 capsuleEnd = Position + Vector3.UnitY * (isCrouching ? CrouchHeight : StandingHeight);
+        float radius = PlayerRadius;
+
+        Vector3 u = rayDir;
+        Vector3 v = capsuleEnd - capsuleStart;
+        Vector3 w = rayOrigin - capsuleStart;
+
+        float a = Vector3.Dot(u, u);
+        float b = Vector3.Dot(u, v);
+        float c = Vector3.Dot(v, v);
+        float d = Vector3.Dot(u, w);
+        float e = Vector3.Dot(v, w);
+        float D = a * c - b * b;
+        float sc, sN, sD = D;
+        float tc, tN, tD = D;
+
+        if (D < 0.000001f)
+        {
+            sN = 0.0f;
+            sD = 1.0f;
+            tN = e;
+            tD = c;
+        }
+        else
+        {
+            sN = (b * e - c * d);
+            tN = (a * e - b * d);
+            if (sN < 0.0f)
+            {
+                sN = 0.0f;
+                tN = e;
+                tD = c;
+            }
+        }
+
+        if (tN < 0.0f)
+        {
+            tN = 0.0f;
+            if (-d < 0.0f) sN = 0.0f;
+            else if (-d > a) sN = sD;
+            else
+            {
+                sN = -d;
+                sD = a;
+            }
+        }
+        else if (tN > tD)
+        {
+            tN = tD;
+            if ((-d + b) < 0.0f) sN = 0.0f;
+            else if ((-d + b) > a) sN = sD;
+            else
+            {
+                sN = (-d + b);
+                sD = a;
+            }
+        }
+
+        sc = (Math.Abs(sN) < 0.000001f ? 0.0f : sN / sD);
+        tc = (Math.Abs(tN) < 0.000001f ? 0.0f : tN / tD);
+
+        Vector3 dP = w + (sc * u) - (tc * v);
+        if (dP.LengthSquared <= radius * radius && sc > 0.0f)
+        {
+            distance = sc;
+            return true;
+        }
+
+        return false;
     }
 
     public void EquipWeapon(string weaponPath, string rightHandBone, string triggerJoint, Vector3 rotation, Vector3 crouchRotation, float scale, Vector3 offset)
@@ -103,7 +203,8 @@ public class Player
             "crouch_fwd_left", "crouch_fwd_right", "crouch_idle", "crouch_left",
             "crouch_right", "fall", "float", "idle", "jump",
             "run_back", "run_back_left", "run_back_right", "run_fwd",
-            "run_fwd_left", "run_fwd_right", "run_left", "run_right"
+            "run_fwd_left", "run_fwd_right", "run_left", "run_right",
+            "death", "crouch_death"
         };
 
         foreach (var file in animFiles)
@@ -241,6 +342,44 @@ public class Player
 
     public void Update(PlayerInput input, float deltaTime, List<(Vector3 v0, Vector3 v1, Vector3 v2)> collisionTriangles)
     {
+        if (IsDead)
+        {
+            Velocity = Vector3.Zero;
+            Hitbox = new Capsule(Vector3.Zero, Vector3.Zero, 0f, 0f);
+
+            if (animator != null)
+            {
+                animator.Update(deltaTime);
+                if (!deathAnimationTriggered)
+                {
+                    deathAnimationTriggered = true;
+                    string deathAnim = isCrouching ? "crouch_death" : "death";
+                    if (animator.HasAnimation(deathAnim))
+                        animator.PlayAnimation(deathAnim, "base");
+                    else
+                        animator.PlayAnimation("fall", "base");
+                    StopLegAnimation();
+                }
+            }
+
+            Matrix4 deadModelMatrix = Matrix4.CreateScale(Scale) *
+                                      Matrix4.CreateRotationY(MathHelper.DegreesToRadians(Yaw + 90.0f)) *
+                                      Matrix4.CreateTranslation(Position);
+
+            if (animator != null && animator.TryGetBoneTransform("mixamorig:Head", out Matrix4 headTransform))
+            {
+                Vector3 headModelPos = headTransform.ExtractTranslation();
+                CameraTarget = Vector3.TransformPosition(headModelPos, deadModelMatrix);
+            }
+            else
+            {
+                CameraTarget = Position;
+            }
+            return;
+        }
+
+        if (shootCooldown > 0.0f) shootCooldown -= deltaTime;
+
         if (animator != null) animator.Update(deltaTime);
 
         if (input.CrouchPressed)
@@ -303,7 +442,19 @@ public class Player
 
         HandleAnimations(input.LookDir, MaxRunSpeed);
 
-        CameraTarget = Vector3.Lerp(CameraTarget, Position, 15.0f * deltaTime);
+        Matrix4 modelMatrix = Matrix4.CreateScale(Scale) *
+                              Matrix4.CreateRotationY(MathHelper.DegreesToRadians(Yaw + 90.0f)) *
+                              Matrix4.CreateTranslation(Position);
+
+        if (animator != null && animator.TryGetBoneTransform("mixamorig:Head", out Matrix4 transform))
+        {
+            Vector3 headModelPos = transform.ExtractTranslation();
+            CameraTarget = Vector3.TransformPosition(headModelPos, modelMatrix);
+        }
+        else
+        {
+            CameraTarget = Position + Vector3.UnitY * 1.5f;
+        }
     }
 
     private void ProcessCollision(Vector3 finalMove, List<(Vector3 v0, Vector3 v1, Vector3 v2)> collisionTriangles)
@@ -466,6 +617,59 @@ public class Player
                 return true;
         }
         return false;
+    }
+
+    public void DrawFPSViewModel(Shader shader, float cameraPitch)
+    {
+        if (CurrentWeapon == null || IsDead) return;
+
+        float radYaw = MathHelper.DegreesToRadians(Yaw + 90.0f);
+        Vector3 playerForward = new Vector3(-MathF.Sin(radYaw), 0, -MathF.Cos(radYaw)).Normalized();
+        Vector3 renderOffset = playerForward * -0.25f;
+
+        Matrix4 playerModelMatrix = Matrix4.CreateScale(Scale) *
+                                    Matrix4.CreateRotationY(MathHelper.DegreesToRadians(Yaw + 90.0f)) *
+                                    Matrix4.CreateTranslation(Position + renderOffset);
+
+        Vector3 headPos = CameraTarget;
+        playerModelMatrix = playerModelMatrix * Matrix4.CreateTranslation(-headPos)
+                                              * Matrix4.CreateRotationX(MathHelper.DegreesToRadians(cameraPitch))
+                                              * Matrix4.CreateTranslation(headPos);
+
+        shader.SetInt("useBoneAlpha", 1);
+
+        if (animator != null)
+        {
+            foreach (var kvp in playerModel.BoneBindings)
+            {
+                string name = kvp.Key.ToLower();
+                bool shouldRender = name.Contains("forearm") || 
+                                 name.Contains("hand") ||  
+                                 name.Contains("finger") || 
+                                 name.Contains("thumb") || 
+                                 name.Contains("index") || 
+                                 name.Contains("middle") || 
+                                 name.Contains("ring") || 
+                                 name.Contains("pinky") ||
+                                 name.Contains("leg") ||
+                                 name.Contains("foot") ||
+                                 name.Contains("toe");
+
+
+                float alpha = shouldRender ? 1.0f : 0.0f;
+                shader.SetFloat($"boneAlpha[{kvp.Value.Id}]", alpha);
+            }
+        }
+
+        shader.SetMatrix4("model", playerModelMatrix);
+        playerModel.Draw(shader, animator?.BoneTransforms);
+
+        shader.SetInt("useBoneAlpha", 0);
+
+        if (animator != null)
+        {
+            CurrentWeapon.Draw(shader, playerModelMatrix, animator, isCrouching ? GunCrouchRotation : GunRotation, GunScale, GunOffset);
+        }
     }
 
     public void Draw(Shader shader)
