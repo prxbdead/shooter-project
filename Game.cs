@@ -19,6 +19,7 @@ public class Game : GameWindow
     
     private List<Player> allPlayers = new List<Player>();
     private Player controlledPlayer;
+    private List<Chicken> chickens = new List<Chicken>();
     private Ball gameBall;
 
     private Skybox skybox;
@@ -310,9 +311,10 @@ public class Game : GameWindow
         controlledPlayer = allPlayers[0];
         camera.Yaw = -controlledPlayer.Yaw;
 
-        string ballModelPath = "assets/models/ball.fbx";
-        if (!System.IO.File.Exists(ballModelPath)) ballModelPath = "assets/models/ball.glb";
-        if (!System.IO.File.Exists(ballModelPath)) ballModelPath = "assets/models/ball.obj";
+        chickens.Add(new Chicken("assets/models/chicken.glb", controlledPlayer.Position + new Vector3(1.2f, 0.1f, -0.5f), mapModel));
+        chickens.Add(new Chicken("assets/models/chicken.glb", controlledPlayer.Position + new Vector3(-1.2f, 0.1f, 0.5f), mapModel));
+
+        string ballModelPath = "assets/models/ball.glb";
         
         gameBall = new Ball(ballModelPath, new Vector3(-28.0f, 2.3f, 9.0f));
 
@@ -538,6 +540,11 @@ public class Game : GameWindow
             }
         }
 
+        for (int i = 0; i < chickens.Count; i++)
+        {
+            chickens[i].Update(allPlayers, collisionTriangles, deltaTime);
+        }
+
         gameBall.Update(allPlayers, collisionTriangles, deltaTime);
 
         for (int i = 0; i < allPlayers.Count; i++)
@@ -587,10 +594,14 @@ public class Game : GameWindow
         
         shadowShader.Use();
         shadowShader.SetMatrix4("lightSpaceMatrix", lightSpaceMatrix);
-        
+
         for (int i = 0; i < allPlayers.Count; i++)
         {
             allPlayers[i].Draw(shadowShader);
+        }
+        for (int i = 0; i < chickens.Count; i++)
+        {
+            chickens[i].Draw(shadowShader);
         }
         gameBall.Draw(shadowShader);
         
@@ -617,6 +628,10 @@ public class Game : GameWindow
         {
             allPlayers[i].Draw(shader);
         }
+        for (int i = 0; i < chickens.Count; i++)
+        {
+            chickens[i].Draw(shader);
+        }
 
         gameBall.Draw(shader);
 
@@ -627,6 +642,34 @@ public class Game : GameWindow
             {
                 DrawCapsuleHitbox(allPlayers[i], i < 5 ? new Vector4(0.0f, 1.0f, 0.0f, 1.0f) : new Vector4(1.0f, 0.0f, 0.0f, 1.0f));
             }
+            for (int i = 0; i < chickens.Count; i++)
+            {
+                float debugScaleY = chickens[i].Hitbox.Height / Player.StandingHeight;
+                Matrix4 debugModel = Matrix4.CreateScale(Chicken.ChickenRadius / Player.PlayerRadius, debugScaleY, Chicken.ChickenRadius / Player.PlayerRadius) * Matrix4.CreateTranslation(chickens[i].Position);
+                
+                debugShader.Use();
+                debugShader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
+                debugShader.SetMatrix4("view", camera.GetViewMatrix(controlledPlayer.CameraTarget, collisionTriangles));
+                debugShader.SetMatrix4("model", debugModel);
+                debugShader.SetVector4("debugColor", new Vector4(1.0f, 0.6f, 0.0f, 1.0f));
+
+                GL.Disable(EnableCap.CullFace);
+                GL.BindVertexArray(debugCapsuleVAO);
+                GL.DrawArrays(PrimitiveType.Lines, 0, debugCapsuleVertexCount);
+                GL.BindVertexArray(0);
+                GL.Enable(EnableCap.CullFace);
+            }
+
+            debugShader.Use();
+            debugShader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
+            debugShader.SetMatrix4("view", camera.GetViewMatrix(controlledPlayer.CameraTarget, collisionTriangles));
+            debugShader.SetVector4("debugColor", new Vector4(1.0f, 1.0f, 1.0f, 1.0f));
+
+            GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Line);
+            GL.Disable(EnableCap.CullFace);
+            gameBall.Draw(debugShader);
+            GL.Enable(EnableCap.CullFace);
+            GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Fill);
         }
 
         DrawCoordinatesOverlay();
