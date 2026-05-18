@@ -14,6 +14,7 @@ public class Game : GameWindow
     private Shader shader;
     private Shader debugShader;
     private Shader hudShader;
+    private Shader shadowShader; 
     private Model mapModel;
     
     private List<Player> allPlayers = new List<Player>();
@@ -28,6 +29,13 @@ public class Game : GameWindow
     private int debugMapVertexCount;
     private int hudVAO, hudVBO;
     private int hudVertexCount;
+
+    private int shadowFBO;
+    private int shadowMapTexture;
+    private const int ShadowWidth = 2048;
+    private const int ShadowHeight = 2048;
+    private Matrix4 lightSpaceMatrix;
+    private Vector3 lightDir = new Vector3(-1.0f, 1.0f, 1.0f).Normalized();
 
     private const float HudCellSize = 4.0f;
     private const float HudCellGap = 1.0f;
@@ -69,11 +77,13 @@ public class Game : GameWindow
         uniform mat4 model;
         uniform mat4 view;
         uniform mat4 projection;
+        uniform mat4 lightSpaceMatrix;
         uniform mat4 bones[100];
         uniform int hasSkinning;
         
         out vec3 Normal;
         out vec2 TexCoords;
+        out vec4 FragPosLightSpace;
 
         void main() {
             vec4 skinnedPosition = vec4(aPos, 1.0);
@@ -93,6 +103,7 @@ public class Game : GameWindow
             gl_Position = projection * view * model * skinnedPosition;
             Normal = mat3(transpose(inverse(model))) * skinnedNormal;
             TexCoords = aTexCoords;
+            FragPosLightSpace = lightSpaceMatrix * model * skinnedPosition;
         }";
 
     private readonly string fragmentShaderSource = @"
@@ -101,8 +112,10 @@ public class Game : GameWindow
         
         in vec3 Normal;
         in vec2 TexCoords;
+        in vec4 FragPosLightSpace;
 
         uniform sampler2D texture_diffuse;
+        uniform sampler2D shadowMap;
         uniform int hasTexture;
 
         void main() {
@@ -112,11 +125,60 @@ public class Game : GameWindow
                 if(texColor.a < 0.5) discard;
             }
 
-            vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
-            float diff = max(dot(normalize(Normal), lightDir), 0.4);
+            vec3 projCoords = FragPosLightSpace.xyz / FragPosLightSpace.w;
+            projCoords = projCoords * 0.5 + 0.5;
+            float shadow = 0.0;
             
-            FragColor = vec4(texColor.rgb * diff, texColor.a);
+            if(projCoords.z <= 1.0) {
+                float currentDepth = projCoords.z;
+                float bias = 0.0015;
+                vec2 texelSize = 1.0 / textureSize(shadowMap, 0);
+                
+                for(int x = -1; x <= 1; ++x) {
+                    for(int y = -1; y <= 1; ++y) {
+                        float pcfDepth = texture(shadowMap, projCoords.xy + vec2(x, y) * texelSize).r; 
+                        shadow += currentDepth - bias > pcfDepth ? 1.0 : 0.0;        
+                    }    
+                }
+                shadow /= 9.0;
+            }
+
+            vec3 lightDirVec = normalize(vec3(-1.0, 1.0, -1.0));
+            float diff = max(dot(normalize(Normal), lightDirVec), 0.0);
+            
+            float intensity = max(diff, 0.4);
+            intensity = mix(intensity, 0.4, shadow);
+            
+            FragColor = vec4(texColor.rgb * intensity, texColor.a);
         }";
+
+    private readonly string shadowVertexShaderSource = @"
+        #version 330 core
+        layout (location = 0) in vec3 aPos;
+        layout (location = 3) in vec4 aBoneIds;
+        layout (location = 4) in vec4 aBoneWeights;
+        
+        uniform mat4 model;
+        uniform mat4 lightSpaceMatrix;
+        uniform mat4 bones[100];
+        uniform int hasSkinning;
+
+        void main() {
+            vec4 skinnedPosition = vec4(aPos, 1.0);
+            if (hasSkinning == 1) {
+                mat4 skinMatrix =
+                    aBoneWeights.x * bones[int(aBoneIds.x)] +
+                    aBoneWeights.y * bones[int(aBoneIds.y)] +
+                    aBoneWeights.z * bones[int(aBoneIds.z)] +
+                    aBoneWeights.w * bones[int(aBoneIds.w)];
+                skinnedPosition = skinMatrix * vec4(aPos, 1.0);
+            }
+            gl_Position = lightSpaceMatrix * model * skinnedPosition;
+        }";
+
+    private readonly string shadowFragmentShaderSource = @"
+        #version 330 core
+        void main() {}";
 
     private readonly string hudVertexShaderSource = @"
         #version 330 core
@@ -161,6 +223,7 @@ public class Game : GameWindow
 
         camera = new Camera();
         shader = new Shader(vertexShaderSource, fragmentShaderSource);
+        shadowShader = new Shader(shadowVertexShaderSource, shadowFragmentShaderSource);
 
         string debugVertexShader = @"
             #version 330 core
@@ -195,6 +258,22 @@ public class Game : GameWindow
         GenerateMapCollisionMesh();
         
         skybox = new Skybox("assets/skyboxes/desert.png");
+
+        shadowFBO = GL.GenFramebuffer();
+        shadowMapTexture = GL.GenTexture();
+        GL.BindTexture(TextureTarget.Texture2D, shadowMapTexture);
+        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.DepthComponent, ShadowWidth, ShadowHeight, 0, PixelFormat.DepthComponent, PixelType.Float, IntPtr.Zero);
+        
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+        
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, shadowFBO);
+        GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment, TextureTarget.Texture2D, shadowMapTexture, 0);
+        GL.DrawBuffer(DrawBufferMode.None);
+        GL.ReadBuffer(ReadBufferMode.None);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
 
         Vector3[] ctSpawns = {
             new Vector3(1.5f, -2.2f, -41.0f),
@@ -385,7 +464,7 @@ public class Game : GameWindow
             {
                 string line = glyph[row];
                 for (int col = 0; col < line.Length; col++)
-                    {
+                {
                     if (line[col] != '#') continue;
                     vertices.Add(cursorX + col * (HudCellSize + HudCellGap));
                     vertices.Add(startY + row * (HudCellSize + HudCellGap));
@@ -497,6 +576,27 @@ public class Game : GameWindow
     protected override void OnRenderFrame(FrameEventArgs e)
     {
         base.OnRenderFrame(e);
+
+        Matrix4 lightView = Matrix4.LookAt(controlledPlayer.Position + lightDir * 20.0f, controlledPlayer.Position, Vector3.UnitY);
+        Matrix4 lightProjection = Matrix4.CreateOrthographicOffCenter(-25.0f, 25.0f, -25.0f, 25.0f, 1.0f, 50.0f);
+        lightSpaceMatrix = lightView * lightProjection;
+
+        GL.Viewport(0, 0, ShadowWidth, ShadowHeight);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, shadowFBO);
+        GL.Clear(ClearBufferMask.DepthBufferBit);
+        
+        shadowShader.Use();
+        shadowShader.SetMatrix4("lightSpaceMatrix", lightSpaceMatrix);
+        
+        for (int i = 0; i < allPlayers.Count; i++)
+        {
+            allPlayers[i].Draw(shadowShader);
+        }
+        gameBall.Draw(shadowShader);
+        
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+
+        GL.Viewport(0, 0, Size.X, Size.Y);
         GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
         skybox.Draw(camera.GetViewMatrix(controlledPlayer.CameraTarget, collisionTriangles), camera.GetProjectionMatrix(Size.X / (float)Size.Y));
@@ -504,6 +604,12 @@ public class Game : GameWindow
         shader.Use();
         shader.SetMatrix4("view", camera.GetViewMatrix(controlledPlayer.CameraTarget, collisionTriangles));
         shader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
+        shader.SetMatrix4("lightSpaceMatrix", lightSpaceMatrix);
+        
+        GL.ActiveTexture(TextureUnit.Texture1);
+        GL.BindTexture(TextureTarget.Texture2D, shadowMapTexture);
+        shader.SetInt("shadowMap", 1);
+
         shader.SetMatrix4("model", Matrix4.Identity);
         mapModel.Draw(shader);
 
