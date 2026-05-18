@@ -10,20 +10,19 @@ public class Game : GameWindow
 {
     public const float MaxMapHeight = 4.5f;
 
-    private Camera camera;
-    private Shader shader;
-    private Shader debugShader;
-    private Shader hudShader;
-    private Shader shadowShader; 
-    private Model mapModel;
-    
+private Camera camera = null!;
+    private Shader shader = null!;
+    private Shader debugShader = null!;
+    private Shader hudShader = null!;
+    private Shader shadowShader = null!; 
+    private Model mapModel = null!;
     private List<Player> allPlayers = new List<Player>();
-    private Player controlledPlayer;
+    private Player controlledPlayer = null!;
     private List<Chicken> chickens = new List<Chicken>();
-    private Ball gameBall;
+    private Ball gameBall = null!;
 
-    private Skybox skybox;
-    private List<(Vector3, Vector3, Vector3)> collisionTriangles;
+    private Skybox skybox = null!;
+    private List<(Vector3, Vector3, Vector3)> collisionTriangles = null!;
     private int debugCapsuleVAO, debugCapsuleVBO;
     private int debugCapsuleVertexCount;
     private int debugMapVAO, debugMapVBO;
@@ -58,7 +57,7 @@ public class Game : GameWindow
     private List<BulletTracer> activeTracers = new List<BulletTracer>();
     private float damageFlashIntensity = 0.0f;
 
-    private FontRenderer fontRenderer;
+    private FontRenderer fontRenderer = null!;
 
     private readonly string vertexShaderSource = @"
         #version 330 core
@@ -238,7 +237,7 @@ public class Game : GameWindow
         GL.DepthFunc(DepthFunction.Less);
 
         GL.Enable(EnableCap.CullFace);
-        GL.CullFace(CullFaceMode.Back);
+        GL.CullFace(TriangleFace.Back);
 
         GL.Enable(EnableCap.Blend);
         GL.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
@@ -450,11 +449,11 @@ public class Game : GameWindow
         debugShader.SetVector4("debugColor", new Vector4(1.0f, 0.4f, 0.0f, 1.0f)); 
 
         GL.Disable(EnableCap.CullFace);
-        GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Line);
+        GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Line);
         GL.BindVertexArray(debugMapVAO);
         GL.DrawArrays(PrimitiveType.Triangles, 0, debugMapVertexCount);
         GL.BindVertexArray(0);
-        GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Fill);
+        GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
         GL.Enable(EnableCap.CullFace);
     }
 
@@ -779,7 +778,7 @@ public class Game : GameWindow
 
             if (closestTarget != null && closestTarget.Team != controlledPlayer.Team)
             {
-                closestTarget.TakeDamage(controlledPlayer.CurrentWeapon.Damage);
+                closestTarget.TakeDamage(controlledPlayer.CurrentWeapon!.Damage);
                 hitPoint = rayOrigin + rayDir * minDistance;
                 for (int pIndex = 0; pIndex < 10; pIndex++)
                 {
