@@ -49,6 +49,9 @@ public class Game : GameWindow
     private bool d1WasDown = false;
     private bool d2WasDown = false;
     private bool d3WasDown = false;
+    private double fpsTimer = 0.0;
+    private int frameCount = 0;
+    private int currentFps = 0;
 
     private List<Particle> activeParticles = new List<Particle>();
     private List<BulletHole> activeBulletHoles = new List<BulletHole>();
@@ -517,7 +520,7 @@ public class Game : GameWindow
 
     private void DrawHealthOverlay()
     {
-        string text = $"HP:{controlledPlayer.Health:0}  VIEW:{(isFirstPerson ? "FPS" : "TPS")}";
+        string text = $"HP:{controlledPlayer.Health:0}  VIEW:{(isFirstPerson ? "FPS" : "TPS")}  FPS:{currentFps}";
         Vector4 color = controlledPlayer.Health > 30 ? new Vector4(0.0f, 1.0f, 0.0f, 1.0f) : new Vector4(1.0f, 0.0f, 0.0f, 1.0f);
         fontRenderer.RenderText(hudShader, text, HudStartX, HudStartY, color, new Vector2(Size.X, Size.Y));
     }
@@ -661,6 +664,16 @@ public class Game : GameWindow
     protected override void OnUpdateFrame(FrameEventArgs e)
     {
         base.OnUpdateFrame(e);
+
+        fpsTimer += e.Time;
+        frameCount++;
+        if (fpsTimer >= 1.0)
+        {
+            currentFps = frameCount;
+            frameCount = 0;
+            fpsTimer -= 1.0;
+        }
+
         if (!IsFocused) return;
 
         float deltaTime = Math.Min((float)e.Time, 0.033f);
