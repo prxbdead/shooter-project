@@ -45,15 +45,16 @@ public class Player
     private const float JumpVelocity = 5.0f;    
 
     public Weapon? CurrentWeapon { get; private set; }
-    public Vector3 GunRotation { get; private set; }
-    public Vector3 GunCrouchRotation { get; private set; }
-    public float GunScale { get; private set; }
-    public Vector3 GunOffset { get; private set; }
 
     private string currentBaseAnimation = string.Empty;
     private string currentLegAnimation = "idle";
 
     public Vector3 CameraTarget { get; private set; }
+
+    public Vector3 GunRotation = new Vector3(-42.1f, 308.9f, -14.7f); 
+    public Vector3 GunCrouchRotation = new Vector3(-68.2f, 307.5f, -25.7f); 
+    public float GunScale = 1.10f;
+    public Vector3 GunOffset = new Vector3(0.031f, 0.134f, -0.020f); 
 
     public Player(Vector3 spawnPosition, string modelPath, Model mapCollisionModel)
     {
@@ -239,7 +240,7 @@ public class Player
         Velocity += wishDir * accelSpeed;
     }
 
-    public void Update(KeyboardState? input, float cameraYaw, float deltaTime)
+    public void Update(KeyboardState? input, float cameraYaw, float deltaTime, List<(Vector3 v0, Vector3 v1, Vector3 v2)> collisionTriangles)
     {
         if (animator != null) animator.Update(deltaTime);
 
@@ -259,7 +260,7 @@ public class Player
                 StandingHeight
             );
 
-            if (mapModel == null || !mapModel.IsCapsuleColliding(standCheck))
+            if (mapModel == null || !IsCapsuleCollidingWithMap(standCheck, collisionTriangles))
             {
                 isCrouching = false;
                 Hitbox.Height = StandingHeight;
@@ -299,19 +300,29 @@ public class Player
             PM_Accelerate(wishDir, Math.Min(targetSpeed, AirSpeedCap), AirAccel, deltaTime);
         }
 
-        ProcessCollision(Velocity * deltaTime);
+        bool isMovingOrAirborne = !isGrounded || Velocity.LengthSquared > 0.0001f || wishDir != Vector3.Zero;
+        if (isMovingOrAirborne)
+        {
+            ProcessCollision(Velocity * deltaTime, collisionTriangles);
+        }
+        else
+        {
+            Velocity.X = 0f;
+            Velocity.Z = 0f;
+            Hitbox.UpdatePosition(Position);
+        }
 
         HandleAnimations(forward, targetSpeed);
 
         CameraTarget = Vector3.Lerp(CameraTarget, Position, 15.0f * deltaTime);
     }
 
-    private void ProcessCollision(Vector3 finalMove)
+    private void ProcessCollision(Vector3 finalMove, List<(Vector3 v0, Vector3 v1, Vector3 v2)> collisionTriangles)
     {
         bool wasGrounded = isGrounded;
         Vector3 originalPos = Position;
         
-        Vector3 slidePos = CalculateSlideMove(Position, finalMove);
+        Vector3 slidePos = CalculateSlideMove(Position, finalMove, collisionTriangles);
         
         bool hitHorizontally = Math.Abs(slidePos.X - (originalPos.X + finalMove.X)) > 0.001f || 
                             Math.Abs(slidePos.Z - (originalPos.Z + finalMove.Z)) > 0.001f;
@@ -321,9 +332,9 @@ public class Player
 
         if (wasGrounded && hitHorizontally && (finalMove.X != 0 || finalMove.Z != 0))
         {
-            Vector3 stepUpPos = CalculateSlideMove(originalPos, Vector3.UnitY * StepHeight);
-            Vector3 stepForwardPos = CalculateSlideMove(stepUpPos, new Vector3(finalMove.X, 0, finalMove.Z));
-            Vector3 stepDownPos = CalculateSlideMove(stepForwardPos, -Vector3.UnitY * StepHeight);
+            Vector3 stepUpPos = CalculateSlideMove(originalPos, Vector3.UnitY * StepHeight, collisionTriangles);
+            Vector3 stepForwardPos = CalculateSlideMove(stepUpPos, new Vector3(finalMove.X, 0, finalMove.Z), collisionTriangles);
+            Vector3 stepDownPos = CalculateSlideMove(stepForwardPos, -Vector3.UnitY * StepHeight, collisionTriangles);
 
             float slideDistSq = new Vector2(slidePos.X - originalPos.X, slidePos.Z - originalPos.Z).LengthSquared;
             float stepDistSq = new Vector2(stepDownPos.X - originalPos.X, stepDownPos.Z - originalPos.Z).LengthSquared;
@@ -337,7 +348,7 @@ public class Player
         if (wasGrounded && Velocity.Y <= 0)
         {
             float downDistance = StepHeight + 0.1f;
-            Vector3 snapDownPos = CalculateSlideMove(newPos, -Vector3.UnitY * downDistance);
+            Vector3 snapDownPos = CalculateSlideMove(newPos, -Vector3.UnitY * downDistance, collisionTriangles);
             
             if (snapDownPos.Y > newPos.Y - downDistance && snapDownPos.Y < newPos.Y)
             {
@@ -362,7 +373,7 @@ public class Player
             Hitbox.Radius, Hitbox.Height
         );
 
-        bool onMapGround = mapModel != null && mapModel.IsCapsuleColliding(groundCheck);
+        bool onMapGround = IsCapsuleCollidingWithMap(groundCheck, collisionTriangles);
         
         if (snappedDown || (onMapGround && Velocity.Y <= 0.1f))
         {
@@ -375,40 +386,97 @@ public class Player
         }
     }
 
-    private Vector3 CalculateSlideMove(Vector3 start, Vector3 move)
+    private Vector3 CalculateSlideMove(Vector3 start, Vector3 move, List<(Vector3 v0, Vector3 v1, Vector3 v2)> collisionTriangles)
     {
         Vector3 pos = start;
         
         if (move.Y != 0)
         {
             Vector3 targetY = pos + new Vector3(0, move.Y, 0);
-            if (!IsCollidingAt(targetY)) pos.Y = targetY.Y;
-            else if (move.Y > 0) Velocity.Y = 0; 
+            if (!IsCollidingAt(targetY, collisionTriangles))
+            {
+                pos.Y = targetY.Y;
+            }
+            else
+            {
+                if (move.Y > 0)
+                {
+                    float low = pos.Y;
+                    float high = targetY.Y;
+                    for (int i = 0; i < 6; i++)
+                    {
+                        float mid = (low + high) * 0.5f;
+                        if (IsCollidingAt(new Vector3(pos.X, mid, pos.Z), collisionTriangles))
+                            high = mid;
+                        else
+                            low = mid;
+                    }
+                    pos.Y = low;
+                    Velocity.Y = 0;
+                }
+                else
+                {
+                    float low = targetY.Y;
+                    float high = pos.Y;
+                    for (int i = 0; i < 6; i++)
+                    {
+                        float mid = (low + high) * 0.5f;
+                        if (IsCollidingAt(new Vector3(pos.X, mid, pos.Z), collisionTriangles))
+                            low = mid;
+                        else
+                            high = mid;
+                    }
+                    pos.Y = high;
+                }
+            }
         }
         
         if (move.X != 0)
         {
             Vector3 targetX = pos + new Vector3(move.X, 0, 0);
-            if (!IsCollidingAt(targetX)) pos.X = targetX.X;
+            if (!IsCollidingAt(targetX, collisionTriangles)) pos.X = targetX.X;
         }
         
         if (move.Z != 0)
         {
             Vector3 targetZ = pos + new Vector3(0, 0, move.Z);
-            if (!IsCollidingAt(targetZ)) pos.Z = targetZ.Z;
+            if (!IsCollidingAt(targetZ, collisionTriangles)) pos.Z = targetZ.Z;
         }
         
         return pos;
     }
 
-    private bool IsCollidingAt(Vector3 testPos)
+    private bool IsCollidingAt(Vector3 testPos, List<(Vector3 v0, Vector3 v1, Vector3 v2)> collisionTriangles)
     {
         Capsule testHitbox = new Capsule(
             testPos + Vector3.UnitY * Hitbox.Radius,
             testPos + Vector3.UnitY * (Hitbox.Height - Hitbox.Radius),
             Hitbox.Radius, Hitbox.Height
         );
-        return mapModel != null && mapModel.IsCapsuleColliding(testHitbox);
+        return IsCapsuleCollidingWithMap(testHitbox, collisionTriangles);
+    }
+
+    private bool IsCapsuleCollidingWithMap(Capsule capsule, List<(Vector3 v0, Vector3 v1, Vector3 v2)> triangles)
+    {
+        float capMinX = Math.Min(capsule.Start.X, capsule.End.X) - capsule.Radius;
+        float capMaxX = Math.Max(capsule.Start.X, capsule.End.X) + capsule.Radius;
+        float capMinY = Math.Min(capsule.Start.Y, capsule.End.Y) - capsule.Radius;
+        float capMaxY = Math.Max(capsule.Start.Y, capsule.End.Y) + capsule.Radius;
+        float capMinZ = Math.Min(capsule.Start.Z, capsule.End.Z) - capsule.Radius;
+        float capMaxZ = Math.Max(capsule.Start.Z, capsule.End.Z) + capsule.Radius;
+
+        for (int i = 0; i < triangles.Count; i++)
+        {
+            var tri = triangles[i];
+            
+            if (capMinX > Math.Max(tri.v0.X, Math.Max(tri.v1.X, tri.v2.X)) || capMaxX < Math.Min(tri.v0.X, Math.Min(tri.v1.X, tri.v2.X))) continue;
+            if (capMinY > Math.Max(tri.v0.Y, Math.Max(tri.v1.Y, tri.v2.Y)) || capMaxY < Math.Min(tri.v0.Y, Math.Min(tri.v1.Y, tri.v2.Y))) continue;
+            if (capMinZ > Math.Max(tri.v0.Z, Math.Max(tri.v1.Z, tri.v2.Z)) || capMaxZ < Math.Min(tri.v0.Z, Math.Min(tri.v1.Z, tri.v2.Z))) continue;
+
+            if (capsule.CheckCollision(tri.v0, tri.v1, tri.v2))
+                return true;
+        }
+        return false;
     }
 
     public void Draw(Shader shader)

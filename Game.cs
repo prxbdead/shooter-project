@@ -8,14 +8,18 @@ using OpenTK.Windowing.GraphicsLibraryFramework;
 
 public class Game : GameWindow
 {
+    public const float MaxMapHeight = 4.5f;
+
     private Camera camera;
     private Shader shader;
     private Shader debugShader;
     private Shader hudShader;
     private Model mapModel;
-    public static float MaxMapHeight { get; private set; }
-    private Player player;
-    private Player enemy;
+    
+    private List<Player> allPlayers = new List<Player>();
+    private Player controlledPlayer;
+    private Ball gameBall;
+
     private Skybox skybox;
     private List<(Vector3, Vector3, Vector3)> collisionTriangles;
     private int debugCapsuleVAO, debugCapsuleVBO;
@@ -161,23 +165,16 @@ public class Game : GameWindow
         string debugVertexShader = @"
             #version 330 core
             layout (location = 0) in vec3 aPos;
-            
             uniform mat4 model;
             uniform mat4 view;
             uniform mat4 projection;
-            
-            void main() {
-                gl_Position = projection * view * model * vec4(aPos, 1.0);
-            }";
+            void main() { gl_Position = projection * view * model * vec4(aPos, 1.0); }";
 
         string debugFragmentShader = @"
             #version 330 core
             out vec4 FragColor;
             uniform vec4 debugColor;
-            
-            void main() {
-                FragColor = debugColor;
-            }";
+            void main() { FragColor = debugColor; }";
 
         debugShader = new Shader(debugVertexShader, debugFragmentShader);
         hudShader = new Shader(hudVertexShaderSource, hudFragmentShaderSource);
@@ -194,17 +191,48 @@ public class Game : GameWindow
         GenerateCapsuleMesh();
 
         mapModel = new Model("assets/de_dust_2/de_dust_2.obj");
-        MaxMapHeight = 3.6f;
         collisionTriangles = mapModel.GetCollisionTriangles();
         GenerateMapCollisionMesh();
         
-        skybox = new Skybox("assets/skyboxes/desert.png");
+        skybox = new Skybox("assets/skyboxes/dust2.png");
 
-        player = new Player(new Vector3(20f, 2f, -43f), "assets/characters/ct/model.fbx", mapModel);
-        player.EquipWeapon("assets/weapons/m4a4.glb", "mixamorig:RightHand", "v_weapon_m4a1_trigger_1", new Vector3(-44.6f, 300.6f, -30.5f), new Vector3(-61.5f, 300.4f, -29.3f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
+        Vector3[] ctSpawns = {
+            new Vector3(20.0f, 2.0f, -43.0f),
+            new Vector3(21.5f, 2.0f, -43.0f),
+            new Vector3(18.5f, 2.0f, -43.0f),
+            new Vector3(20.0f, 2.0f, -44.5f),
+            new Vector3(21.5f, 2.0f, -44.5f)
+        };
+
+        Vector3[] tSpawns = {
+            new Vector3(15.0f, 2.0f, -38.0f),
+            new Vector3(13.5f, 2.0f, -38.0f),
+            new Vector3(16.5f, 2.0f, -38.0f),
+            new Vector3(15.0f, 2.0f, -36.5f),
+            new Vector3(13.5f, 2.0f, -36.5f)
+        };
+
+        for (int i = 0; i < 5; i++)
+        {
+            var p = new Player(ctSpawns[i], "assets/characters/ct/model.fbx", mapModel);
+            p.EquipWeapon("assets/weapons/m4a4.glb", "mixamorig:RightHand", "v_weapon_m4a1_trigger_1", new Vector3(-44.6f, 300.6f, -30.5f), new Vector3(-61.5f, 300.4f, -29.3f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
+            allPlayers.Add(p);
+        }
+
+        for (int i = 0; i < 5; i++)
+        {
+            var p = new Player(tSpawns[i], "assets/characters/t/model.fbx", mapModel);
+            p.EquipWeapon("assets/weapons/ak47.glb", "mixamorig:RightHand", "v_weapon_ak47_trigger_1", new Vector3(-44.6f, 300.6f, -30.5f), new Vector3(-61.5f, 300.4f, -29.3f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
+            allPlayers.Add(p);
+        }
+
+        controlledPlayer = allPlayers[0];
+
+        string ballModelPath = "assets/models/ball.fbx";
+        if (!System.IO.File.Exists(ballModelPath)) ballModelPath = "assets/models/ball.glb";
+        if (!System.IO.File.Exists(ballModelPath)) ballModelPath = "assets/models/ball.obj";
         
-        enemy = new Player(new Vector3(15f, 2f, -38f), "assets/characters/t/model.fbx", mapModel);
-        enemy.EquipWeapon("assets/weapons/ak47.glb", "mixamorig:RightHand", "v_weapon_ak47_trigger_1", new Vector3(-42.1f, 308.9f, -14.7f), new Vector3(-61.5f, 300.4f, -29.3f), 1.10f, new Vector3(0.031f, 0.134f, -0.020f));
+        gameBall = new Ball(ballModelPath, controlledPlayer.Position + new Vector3(0f, 1f, 2f));
 
         camera.Distance = 8.0f;
         CursorState = CursorState.Grabbed;
@@ -213,7 +241,6 @@ public class Game : GameWindow
     private void GenerateCapsuleMesh()
     {
         var verts = new List<float>();
-
         const int hSegs = 16;
         const int vSegs = 8;
         float R = Player.PlayerRadius;
@@ -230,53 +257,22 @@ public class Game : GameWindow
         {
             float a1 = MathF.PI * 2 * i / hSegs;
             float a2 = MathF.PI * 2 * (i + 1) / hSegs;
-            Line(MathF.Cos(a1) * R, capBot, MathF.Sin(a1) * R,
-                 MathF.Cos(a2) * R, capBot, MathF.Sin(a2) * R);
-        }
-
-        for (int i = 0; i < hSegs; i++)
-        {
-            float a1 = MathF.PI * 2 * i / hSegs;
-            float a2 = MathF.PI * 2 * (i + 1) / hSegs;
-            Line(MathF.Cos(a1) * R, capTop, MathF.Sin(a1) * R,
-                 MathF.Cos(a2) * R, capTop, MathF.Sin(a2) * R);
+            Line(MathF.Cos(a1) * R, capBot, MathF.Sin(a1) * R, MathF.Cos(a2) * R, capBot, MathF.Sin(a2) * R);
+            Line(MathF.Cos(a1) * R, capTop, MathF.Sin(a1) * R, MathF.Cos(a2) * R, capTop, MathF.Sin(a2) * R);
         }
 
         for (int i = 0; i < 4; i++)
         {
             float a = MathF.PI / 2 * i;
-            Line(MathF.Cos(a) * R, capBot, MathF.Sin(a) * R,
-                 MathF.Cos(a) * R, capTop, MathF.Sin(a) * R);
+            Line(MathF.Cos(a) * R, capBot, MathF.Sin(a) * R, MathF.Cos(a) * R, capTop, MathF.Sin(a) * R);
         }
 
         for (int i = 0; i < vSegs; i++)
         {
             float t1 = MathF.PI / 2 * i / vSegs;
             float t2 = MathF.PI / 2 * (i + 1) / vSegs;
-
-            Line(MathF.Cos(t1) * R, capTop + MathF.Sin(t1) * R, 0,
-                  MathF.Cos(t2) * R, capTop + MathF.Sin(t2) * R, 0);
-            Line(-MathF.Cos(t1) * R, capTop + MathF.Sin(t1) * R, 0,
-                 -MathF.Cos(t2) * R, capTop + MathF.Sin(t2) * R, 0);
-            Line(0, capTop + MathF.Sin(t1) * R, MathF.Cos(t1) * R,
-                 0, capTop + MathF.Sin(t2) * R, MathF.Cos(t2) * R);
-            Line(0, capTop + MathF.Sin(t1) * R, -MathF.Cos(t1) * R,
-                 0, capTop + MathF.Sin(t2) * R, -MathF.Cos(t2) * R);
-        }
-
-        for (int i = 0; i < vSegs; i++)
-        {
-            float t1 = MathF.PI / 2 * i / vSegs;
-            float t2 = MathF.PI / 2 * (i + 1) / vSegs;
-
-            Line(MathF.Cos(t1) * R, capBot - MathF.Sin(t1) * R, 0,
-                  MathF.Cos(t2) * R, capBot - MathF.Sin(t2) * R, 0);
-            Line(-MathF.Cos(t1) * R, capBot - MathF.Sin(t1) * R, 0,
-                 -MathF.Cos(t2) * R, capBot - MathF.Sin(t2) * R, 0);
-            Line(0, capBot - MathF.Sin(t1) * R, MathF.Cos(t1) * R,
-                 0, capBot - MathF.Sin(t2) * R, MathF.Cos(t2) * R);
-            Line(0, capBot - MathF.Sin(t1) * R, -MathF.Cos(t1) * R,
-                 0, capBot - MathF.Sin(t2) * R, -MathF.Cos(t2) * R);
+            Line(MathF.Cos(t1) * R, capTop + MathF.Sin(t1) * R, 0, MathF.Cos(t2) * R, capTop + MathF.Sin(t2) * R, 0);
+            Line(MathF.Cos(t1) * R, capBot - MathF.Sin(t1) * R, 0, MathF.Cos(t2) * R, capBot - MathF.Sin(t2) * R, 0);
         }
 
         debugCapsuleVertexCount = verts.Count / 3;
@@ -284,7 +280,6 @@ public class Game : GameWindow
 
         debugCapsuleVAO = GL.GenVertexArray();
         debugCapsuleVBO = GL.GenBuffer();
-
         GL.BindVertexArray(debugCapsuleVAO);
         GL.BindBuffer(BufferTarget.ArrayBuffer, debugCapsuleVBO);
         GL.BufferData(BufferTarget.ArrayBuffer, vertexArray.Length * sizeof(float), vertexArray, BufferUsageHint.StaticDraw);
@@ -296,20 +291,17 @@ public class Game : GameWindow
     private void GenerateMapCollisionMesh()
     {
         var vertices = new List<float>();
-
         foreach (var (v0, v1, v2) in collisionTriangles)
         {
             vertices.Add(v0.X); vertices.Add(v0.Y); vertices.Add(v0.Z);
             vertices.Add(v1.X); vertices.Add(v1.Y); vertices.Add(v1.Z);
             vertices.Add(v2.X); vertices.Add(v2.Y); vertices.Add(v2.Z);
         }
-
         debugMapVertexCount = vertices.Count / 3;
         float[] vertexArray = vertices.ToArray();
 
         debugMapVAO = GL.GenVertexArray();
         debugMapVBO = GL.GenBuffer();
-
         GL.BindVertexArray(debugMapVAO);
         GL.BindBuffer(BufferTarget.ArrayBuffer, debugMapVBO);
         GL.BufferData(BufferTarget.ArrayBuffer, vertexArray.Length * sizeof(float), vertexArray, BufferUsageHint.StaticDraw);
@@ -325,7 +317,7 @@ public class Game : GameWindow
 
         debugShader.Use();
         debugShader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
-        debugShader.SetMatrix4("view", camera.GetViewMatrix(player.CameraTarget, collisionTriangles));
+        debugShader.SetMatrix4("view", camera.GetViewMatrix(controlledPlayer.CameraTarget, collisionTriangles));
         debugShader.SetMatrix4("model", debugModel);
         debugShader.SetVector4("debugColor", color);
 
@@ -340,7 +332,7 @@ public class Game : GameWindow
     {
         debugShader.Use();
         debugShader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
-        debugShader.SetMatrix4("view", camera.GetViewMatrix(player.CameraTarget, collisionTriangles));
+        debugShader.SetMatrix4("view", camera.GetViewMatrix(controlledPlayer.CameraTarget, collisionTriangles));
         debugShader.SetMatrix4("model", Matrix4.Identity);
         debugShader.SetVector4("debugColor", new Vector4(1.0f, 0.4f, 0.0f, 1.0f)); 
 
@@ -355,7 +347,7 @@ public class Game : GameWindow
 
     private void DrawCoordinatesOverlay()
     {
-        string text = $"X:{player.Position.X:0.0} Y:{player.Position.Y:0.0} Z:{player.Position.Z:0.0}";
+        string text = $"X:{controlledPlayer.Position.X:0.0} Y:{controlledPlayer.Position.Y:0.0} Z:{controlledPlayer.Position.Z:0.0}";
         float[] hudVertices = BuildHudVertices(text, HudStartX, HudStartY + 40);
 
         hudShader.Use();
@@ -391,16 +383,11 @@ public class Game : GameWindow
                 string line = glyph[row];
                 for (int col = 0; col < line.Length; col++)
                 {
-                    if (line[col] != '#')
-                        continue;
-
-                    float x = cursorX + col * (HudCellSize + HudCellGap);
-                    float y = startY + row * (HudCellSize + HudCellGap);
-                    vertices.Add(x);
-                    vertices.Add(y);
+                    if (line[col] != '#') continue;
+                    vertices.Add(cursorX + col * (HudCellSize + HudCellGap));
+                    vertices.Add(startY + row * (HudCellSize + HudCellGap));
                 }
             }
-
             cursorX += glyph[0].Length * (HudCellSize + HudCellGap) + HudCellSize;
         }
 
@@ -413,6 +400,8 @@ public class Game : GameWindow
         base.OnUpdateFrame(e);
         if (!IsFocused) return;
 
+        float deltaTime = Math.Min((float)e.Time, 0.033f);
+
         var input = KeyboardState;
         if (input.IsKeyDown(Keys.Escape)) Close();
 
@@ -422,19 +411,47 @@ public class Game : GameWindow
 
         var mouse = MouseState;
         camera.ProcessMouseMovement(mouse.Delta.X, mouse.Delta.Y);
-        player.Update(input, camera.Yaw, (float)e.Time);
-        
-        enemy.Update(null, 0, (float)e.Time);
 
-        Vector3 diff = player.Position - enemy.Position;
-        diff.Y = 0; 
-        float dist = diff.Length;
-        float minDist = Player.PlayerRadius * 2;
-        if (dist < minDist && dist > 0)
+        for (int i = 0; i < allPlayers.Count; i++)
         {
-            Vector3 push = diff.Normalized() * (minDist - dist);
-            player.Position += push;
-            player.Hitbox.UpdatePosition(player.Position);
+            if (allPlayers[i] == controlledPlayer)
+                allPlayers[i].Update(input, camera.Yaw, deltaTime, collisionTriangles);
+            else
+                allPlayers[i].Update(null, 0, deltaTime, collisionTriangles);
+        }
+
+        gameBall.Update(allPlayers, collisionTriangles, deltaTime);
+
+        for (int i = 0; i < allPlayers.Count; i++)
+        {
+            for (int j = i + 1; j < allPlayers.Count; j++)
+            {
+                Vector3 diff = allPlayers[i].Position - allPlayers[j].Position;
+                diff.Y = 0;
+                float dist = diff.Length;
+                float minDist = Player.PlayerRadius * 2;
+                if (dist < minDist)
+                {
+                    Vector3 push = (dist > 0.001f) ? diff.Normalized() * (minDist - dist) : new Vector3(0.1f, 0f, 0f);
+                    if (allPlayers[i] == controlledPlayer)
+                    {
+                        allPlayers[i].Position += push;
+                        allPlayers[i].Hitbox.UpdatePosition(allPlayers[i].Position);
+                    }
+                    else if (allPlayers[j] == controlledPlayer)
+                    {
+                        allPlayers[j].Position -= push;
+                        allPlayers[j].Hitbox.UpdatePosition(allPlayers[j].Position);
+                    }
+                    else
+                    {
+                        allPlayers[i].Position += push * 0.5f;
+                        allPlayers[j].Position -= push * 0.5f;
+                        allPlayers[i].Hitbox.UpdatePosition(allPlayers[i].Position);
+                        allPlayers[j].Hitbox.UpdatePosition(allPlayers[j].Position);
+                    }
+                }
+            }
         }
     }
 
@@ -443,26 +460,31 @@ public class Game : GameWindow
         base.OnRenderFrame(e);
         GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
-        skybox.Draw(camera.GetViewMatrix(player.CameraTarget, collisionTriangles), camera.GetProjectionMatrix(Size.X / (float)Size.Y));
+        skybox.Draw(camera.GetViewMatrix(controlledPlayer.CameraTarget, collisionTriangles), camera.GetProjectionMatrix(Size.X / (float)Size.Y));
 
         shader.Use();
-        shader.SetMatrix4("view", camera.GetViewMatrix(player.CameraTarget, collisionTriangles));
+        shader.SetMatrix4("view", camera.GetViewMatrix(controlledPlayer.CameraTarget, collisionTriangles));
         shader.SetMatrix4("projection", camera.GetProjectionMatrix(Size.X / (float)Size.Y));
         shader.SetMatrix4("model", Matrix4.Identity);
         mapModel.Draw(shader);
 
-        player.Draw(shader);
-        enemy.Draw(shader);
+        for (int i = 0; i < allPlayers.Count; i++)
+        {
+            allPlayers[i].Draw(shader);
+        }
+
+        gameBall.Draw(shader);
 
         if (showDebugHitboxes)
         {
             DrawMapCollision();
-            DrawCapsuleHitbox(player, new Vector4(0.0f, 1.0f, 0.0f, 1.0f));
-            DrawCapsuleHitbox(enemy, new Vector4(1.0f, 0.0f, 0.0f, 1.0f));
+            for (int i = 0; i < allPlayers.Count; i++)
+            {
+                DrawCapsuleHitbox(allPlayers[i], i < 5 ? new Vector4(0.0f, 1.0f, 0.0f, 1.0f) : new Vector4(1.0f, 0.0f, 0.0f, 1.0f));
+            }
         }
 
         DrawCoordinatesOverlay();
-
         SwapBuffers();
     }
 
